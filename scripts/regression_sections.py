@@ -219,6 +219,22 @@ class Layout(unittest.TestCase):
         self.assertEqual(r["placements"][0]["rank"], 1)
         self.assertGreater(r["explored"], 3)
 
+    def test_engine_import_without_pywin32(self):
+        import importlib.util
+        import sys
+
+        spec = importlib.util.spec_from_file_location(
+            "gb_cad_engine_no_com", Path(__file__).with_name("gb_cad_engine.py")
+        )
+        mod = importlib.util.module_from_spec(spec)
+        with patch.dict(sys.modules, {"pythoncom": None, "win32com": None, "win32com.client": None}):
+            spec.loader.exec_module(mod)
+        self.assertEqual(mod.sanitize_gb_text("Ø16"), "%%c16")
+        with self.assertRaisesRegex(RuntimeError, "pywin32"):
+            mod.P(0, 0)
+        with self.assertRaisesRegex(RuntimeError, "pywin32"):
+            mod.connect_autocad()
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

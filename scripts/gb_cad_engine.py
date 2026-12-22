@@ -25,16 +25,32 @@ import math
 import time
 from pathlib import Path
 
-import pythoncom
-import win32com.client
-from win32com.client import VARIANT
+try:
+    import pythoncom
+    import win32com.client
+    from win32com.client import VARIANT
+    _COM_ERROR = pythoncom.com_error
+except ImportError:
+    pythoncom = None
+    win32com = None
+    VARIANT = None
+    _COM_ERROR = ()
+
+
+def _require_com():
+    if pythoncom is None or win32com is None or VARIANT is None:
+        raise RuntimeError(
+            "AutoCAD COM requires Windows and pywin32 (pip install pywin32)."
+        )
 
 
 def P(x: float, y: float, z: float = 0.0):
+    _require_com()
     return VARIANT(pythoncom.VT_ARRAY | pythoncom.VT_R8, [float(x), float(y), float(z)])
 
 
 def P2(pts):
+    _require_com()
     flat = [float(v) for pt in pts for v in pt]
     return VARIANT(pythoncom.VT_ARRAY | pythoncom.VT_R8, flat)
 
@@ -43,7 +59,7 @@ def retry(fn, attempts: int = 60, delay: float = 0.25):
     for n in range(attempts):
         try:
             return fn()
-        except pythoncom.com_error as e:
+        except _COM_ERROR as e:
             if e.hresult not in (-2147418111, -2147417846) or n == attempts - 1:
                 raise
             time.sleep(delay)
@@ -91,6 +107,7 @@ AUTOCAD_PROGIDS = (
 
 def connect_autocad(visible: bool = False):
     """Connect to a running AutoCAD instance or launch one via COM (version-agnostic)."""
+    _require_com()
     pythoncom.CoInitialize()
     raw = None
     for progid in AUTOCAD_PROGIDS:

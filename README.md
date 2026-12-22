@@ -2,7 +2,8 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3776AB.svg)](pyproject.toml)
-[![Offline Regressions](https://img.shields.io/badge/Regressions-15%2F15%20groups%20(301%20tests)-brightgreen.svg)](scripts/run_regressions.py)
+[![Offline Regressions](https://img.shields.io/badge/Regressions-15%2F15%20groups%20(304%20tests)-brightgreen.svg)](scripts/run_regressions.py)
+[![CI](https://github.com/s969194675-dfdd/gb-mechanical-drawing-skill/actions/workflows/ci.yml/badge.svg)](https://github.com/s969194675-dfdd/gb-mechanical-drawing-skill/actions/workflows/ci.yml)
 
 ## English Overview
 
@@ -12,7 +13,7 @@ Key capabilities:
 - **Progressive `SKILL.md` knowledge base**: Task-routed playbooks covering GB/T part drawings, assembly drawings, BOMs, GD&T, threads, sections, and 53 documented drafting pitfalls.
 - **Deterministic DXF/PDF audit & release gate**: Layer/lineweight (`2:1`), `GB_FS` SHX font pairing (`--caxa-compat`), PDF vector line-through-digit occlusion checks, circle-pattern & balloon/BOM parity probes, SHA-256 manifest gates, and critical-dimension cross-checks.
 - **3D STEP projection & feature verification**: Open CASCADE (`cadquery-ocp`) HLR edge coverage, coaxial/bore/keyway/thread extraction, stepped/local sections, helical thread ray-probing, and triangular-mesh assembly leader visibility replay.
-- **Self-contained offline regression suite**: **11/11 core groups (180 tests)** run without OCP or CAD; **15/15 groups (301 tests)** run with `cadquery-ocp`. All fixtures are synthetic — zero external CAD files or private project dependencies required.
+- **Self-contained offline regression suite**: **11/11 core groups (183 tests)** run without OCP or CAD; **15/15 groups (304 tests)** run with `cadquery-ocp`. All fixtures are synthetic — zero external CAD files or private project dependencies required.
 
 > **Disclaimer**: This toolkit is an engineering-aid and verification assistant. Automated checks (`PASS_2D_PREFLIGHT`, `PARTIAL_2D_ONLY`, `PASS_SCOPED`) cover only implemented rules and sample parameters — they do **not** replace qualified engineer review, official GB/T standard compliance sign-off, native CAD reopening, full-scale plotting checks, or manufacturing inspection.
 
@@ -34,7 +35,7 @@ Key capabilities:
 4. **CAXA 字体互通与调用（Windows）**
    `caxa_bridge.py` 用于检查 AutoCAD 与 CAXA CAD 的国标字体配置、按需同步字体并安全调用 CAXA 打开图纸。所有本机软件路径均已改为环境变量或命令行参数（支持 `CAXA_EXE` / `AUTOCAD_FONT_DIR`），不含写死路径。
 5. **不依赖外部文件的全离线回归测试**
-   内置合成样例生成器 `_synthetic_fixtures.py`，可现场生成 DXF/PDF/DWG 测试样本，不依赖任何私有项目或外部 CAD 文件。离线模式下 `--no-ocp` 通过 **11/11 组（180 项测试）**，安装 OCP 后通过 **15/15 组（301 项测试）**。
+   内置合成样例生成器 `_synthetic_fixtures.py`，可现场生成 DXF/PDF/DWG 测试样本，不依赖任何私有项目或外部 CAD 文件。离线模式下 `--no-ocp` 通过 **11/11 组（183 项测试）**，安装 OCP 后通过 **15/15 组（304 项测试）**。
 
 ---
 
@@ -86,11 +87,11 @@ flowchart TD
 
 ## 核心模块一览
 
-> 本仓库保留平铺的 `scripts/` 目录结构（共 103 个脚本），确保 `SKILL.md` 中的调用命令与模块间的直接导入稳定兼容。
+> 本仓库保留平铺的 `scripts/` 目录结构（共 105 个脚本），确保 `SKILL.md` 中的调用命令与模块间的直接导入稳定兼容。
 
 | 模块分组 | 主要脚本 | 作用说明 | 运行依赖 |
 |---|---|---|---|
-| **公共模块与测试生成** | `_common.py`, `_synthetic_fixtures.py` | JSON/SHA-256 读写、可配置图号前缀 `GB_DRAWING_PREFIX`、合成测试图纸生成 | 基础依赖 |
+| **公共模块与工程工具** | `_common.py`, `_synthetic_fixtures.py`, `install_skill.py`, `validate_repo.py` | JSON/SHA-256 读写、图号前缀 `GB_DRAWING_PREFIX`、合成测试图纸生成、一键跨平台安装与仓库静态校验 | 仅标准库 / 基础依赖 |
 | **二维审图与交付检查** | `audit_gb_drawing.py`, `release_gate.py`, `sheet_scan.py`, `collision_index.py`, `render_inspection.py` | DXF/PDF 双层国标审图、批量版本指纹复核、全图碰撞扫描、局部放大图渲染 | 基础依赖 |
 | **特征与尺寸专项核对** | `critical_dimensions.py`, `hole_projection.py`, `pattern_projection.py`, `leader_check.py`, `direct_diameter.py`, `axial_sections.py`, `recognize_bores.py`, `revolved_edges.py`, `dimension_network.py` | 关键尺寸图模比对、通孔跨视图虚线、孔阵投影、总装序号链、过圆心双箭头标径、尺寸链完整性检查 | 基础依赖 |
 | **标注避让与解析几何** | `dimension_layout.py`, `sheet_layout.py`, `sheet_solver.py`, `auto_routes.py`, `solid_intervals.py`, `solid_probe.py`, `solid_views.py`, `section_paths.py`, `projection_choice.py`, `view_rank.py` | 线性尺寸与指引线联合避让、CSG 解析求交、选视图与阶梯剖方案决策、断面轮廓重建 | 基础依赖 |
@@ -134,6 +135,29 @@ pip install "pywin32>=306"
 
 ## 接入各类 Coding Agent
 
+### 方式一：一键安装脚本（推荐，零第三方依赖）
+
+支持 `--dry-run` 预览、白名单拷贝、托管清单防误删与 `--minimal` 精简安装：
+
+```powershell
+# 预览将安装的文件与目标目录（不写入磁盘）
+python -B scripts/install_skill.py --target codex --dry-run
+
+# 安装到用户级 Skills 目录（可选 codex / claude-user / antigravity-user）
+python -B scripts/install_skill.py --target codex
+python -B scripts/install_skill.py --target claude-user
+python -B scripts/install_skill.py --target antigravity-user
+
+# 安装到指定项目目录（可选 codex-project / claude-project / antigravity-project）
+python -B scripts/install_skill.py --target antigravity-project --project path/to/your-project
+
+# 精简安装（不含回归测试脚本）或安全卸载（仅删除托管文件，保留自定义文件）
+python -B scripts/install_skill.py --target codex --minimal --force
+python -B scripts/install_skill.py --target codex --uninstall
+```
+
+### 方式二：手动克隆/复制
+
 将本仓库克隆或复制到对应工具的 Skills 目录，即可自动识别 `SKILL.md`：
 
 - **Codex CLI**：放到 `~/.codex/skills/gb-mechanical-drawing` 或项目目录 `.codex/skills/gb-mechanical-drawing`
@@ -145,10 +169,10 @@ pip install "pywin32>=306"
 ## 常用命令示例
 
 ```powershell
-# 1. 运行离线核心回归（11/11 组，180 项测试，无需 OCP 和 CAD）
+# 1. 运行离线核心回归（11/11 组，183 项测试，无需 OCP 和 CAD）
 python -B scripts/run_regressions.py --no-ocp
 
-# 2. 已安装 cadquery-ocp 时，运行完整回归（15/15 组，301 项测试）
+# 2. 已安装 cadquery-ocp 时，运行完整回归（15/15 组，304 项测试）
 python -B scripts/run_regressions.py --all
 
 # 3. 运行合成题库自检并生成矢量样图
@@ -183,19 +207,12 @@ gb-mechanical-drawing-skill/
 ├── requirements.txt         # 依赖清单
 ├── .gitignore
 ├── .gitattributes
+├── .github/workflows/ci.yml # GitHub Actions CI（静态校验 + 双平台离线回归 + OCP 全量回归）
 ├── assets/                  # 离线合成示例截图（投影辅助线 / 红框总览 / 局部放大）
 ├── examples/                # 通用示例清单（批量复核 / 关键尺寸 / 装配可见性）
 ├── references/              # 19 份专项规范与经验文档 + fixtures/（9 份合成测试样例）
-└── scripts/                 # 103 个 Python 工具脚本与 15 组离线回归测试
+└── scripts/                 # 105 个 Python 工具脚本与 15 组离线回归测试
 ```
-
----
-
-## 后续优化方向
-
-- **一键跨平台安装脚本**：参考 `AutoCAD-skills` 的安装体验，提供带 `--dry-run` 的安装脚本（支持一键部署到 Codex、Claude Code、Antigravity 的用户级或项目级 Skills 目录，避免误覆盖已有配置）。
-- **GitHub Actions 持续集成**：新增自动化工作流，在每次 push / PR 时自动运行 `run_regressions.py --no-ocp`（180 项离线回归）、Markdown 断链检查与脚本引用完整性校验。
-- **非 Windows 数学辅助延迟导入**：将 `gb_cad_engine.py` 顶部的 `pywin32` / COM 依赖改为按需延迟导入，便于在 macOS / Linux 下直接复用其中的解析几何与文字清洗函数。
 
 ---
 

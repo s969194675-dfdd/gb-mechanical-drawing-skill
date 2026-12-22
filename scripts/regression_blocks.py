@@ -241,6 +241,49 @@ class TestBlocksParsing(unittest.TestCase):
         self.assertEqual(len(entities), 1)
         self.assertEqual(blks, {"B1": [{"kind": "LINE", "tags": [(10, "1")]}]})
 
+    def test_install_skill_lifecycle(self):
+        import tempfile
+        import install_skill
+
+        repo_root = Path(__file__).resolve().parents[1]
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            dest = base / "gb-mechanical-drawing"
+            dry = install_skill.install_skill(dest, dry_run=True, repo_root=repo_root)
+            self.assertEqual(dry["status"], "DRY_RUN")
+            self.assertFalse(dest.exists())
+
+            full = install_skill.install_skill(dest, repo_root=repo_root)
+            self.assertEqual(full["status"], "INSTALLED")
+            self.assertTrue((dest / "SKILL.md").is_file())
+            self.assertTrue((dest / install_skill.MANIFEST_NAME).is_file())
+            self.assertTrue((dest / "scripts" / "regression_blocks.py").is_file())
+            self.assertFalse((dest / ".git").exists())
+
+            with self.assertRaisesRegex(ValueError, "--force"):
+                install_skill.install_skill(dest, repo_root=repo_root)
+
+            # Minimal upgrade omits regressions & fixtures while preserving user custom file
+            custom = dest / "my_notes.txt"
+            custom.write_text("keep me", encoding="utf-8")
+            upg = install_skill.install_skill(dest, minimal=True, force=True, repo_root=repo_root)
+            self.assertEqual(upg["status"], "INSTALLED")
+            self.assertFalse((dest / "scripts" / "regression_blocks.py").exists())
+            self.assertFalse((dest / "scripts" / "_synthetic_fixtures.py").exists())
+            self.assertTrue(custom.is_file())
+
+            un = install_skill.uninstall_skill(dest, repo_root=repo_root)
+            self.assertEqual(un["status"], "REMOVED")
+            self.assertFalse((dest / "SKILL.md").exists())
+            self.assertTrue(custom.is_file())
+
+    def test_validate_repo_passes(self):
+        import validate_repo
+
+        repo_root = Path(__file__).resolve().parents[1]
+        res = validate_repo.validate(repo_root)
+        self.assertTrue(res["passed"], res["failures"])
+
 
 if __name__ == "__main__":
     unittest.main()
