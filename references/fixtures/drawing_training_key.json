@@ -1,0 +1,188 @@
+{
+  "schema": 1,
+  "batch": "GB-DRILL-01",
+  "key": {
+    "T01": {
+      "values": {
+        "top_x": 100,
+        "top_y": 55,
+        "left_x": 180,
+        "left_y": 110
+      },
+      "note": "第一角：俯视在主视下方，左视置于主视右方；此题纸面Y向上。",
+      "numeric_tolerance": {}
+    },
+    "T02": {
+      "values": {
+        "thread_depth": 10,
+        "drill_cyl_depth": 14,
+        "remaining": 4,
+        "through_ok": false
+      },
+      "note": "20−14−2=4；完整螺纹、底钻圆柱和钻尖深度分开。",
+      "numeric_tolerance": {}
+    },
+    "T03": {
+      "values": {
+        "p1": 0,
+        "p2": 0.16,
+        "p3": 0.1668652150689292,
+        "p4": 0.1,
+        "failed": [
+          3
+        ],
+        "datums": [
+          "A",
+          "B",
+          "C"
+        ]
+      },
+      "note": "直径位置量是两倍半径偏移；恰等于0.16按题意允许。",
+      "numeric_tolerance": {
+        "p1": 0.0005,
+        "p2": 0.0005,
+        "p3": 0.0005,
+        "p4": 0.0005
+      }
+    },
+    "T04": {
+      "values": {
+        "minimum": 0.01,
+        "maximum": 0.05,
+        "interference_possible": false
+      },
+      "note": "孔最小减销最大；孔最大减销最小；两个极限均为正。",
+      "numeric_tolerance": {}
+    },
+    "T05": {
+      "values": {
+        "expected_paper": 40,
+        "signed_delta": -4,
+        "paper_size_sufficient": false
+      },
+      "note": "图框规格和局部投影比例是两个检查；80/2=40，36−40=−4。",
+      "numeric_tolerance": {}
+    },
+    "T06": {
+      "values": {
+        "release": false,
+        "identity_only_sufficient": false
+      },
+      "note": "图号不是版次；匹配了已知旧版指纹，应阻断。",
+      "numeric_tolerance": {}
+    },
+    "H01": {
+      "values": {
+        "shoulder_z": 23,
+        "cyl_end_z": 12,
+        "tip_z": 9.145912059619087,
+        "bottom_wall": 9.145912059619087,
+        "through_ok": false
+      },
+      "note": "肩面28−5，圆柱底28−16；钻尖额外轴向深度为4.75/tan59°。",
+      "numeric_tolerance": {
+        "tip_z": 0.0005,
+        "bottom_wall": 0.0005
+      }
+    },
+    "H02": {
+      "values": {
+        "hole1": [
+          19,
+          29
+        ],
+        "hole2": [
+          55,
+          69
+        ],
+        "height": 26,
+        "jog_is_edge": false
+      },
+      "note": "两条剖切段分别通过孔轴；在剖视 xz 投影中半径给出左右边；折转不是实体边。",
+      "numeric_tolerance": {}
+    },
+    "T07": {
+      "values": {
+        "length": 30,
+        "width": 10,
+        "area": 278.53981633974485,
+        "volume": 2228.3185307179588,
+        "closed_with_gap": false
+      },
+      "note": "直槽由20×10矩形及两个半圆组成；拓扑闭合不能由包围盒推出。",
+      "numeric_tolerance": {
+        "area": 0.0005,
+        "volume": 0.0005
+      }
+    },
+    "T08": {
+      "values": {
+        "qty": [
+          1,
+          2,
+          4,
+          9,
+          2,
+          7
+        ],
+        "sensors": 0
+      },
+      "note": "按零件编号和配置累计，不因显示名相同合并；被抑制件不计入题设配置。",
+      "numeric_tolerance": {}
+    },
+    "T09": {
+      "values": {
+        "dxf_interval": [
+          29.985,
+          29.995
+        ],
+        "below_pdf_lower": 0.008,
+        "release": false,
+        "physical_reject": false
+      },
+      "note": "来源对 DXF 在区间内，但 PDF 最小29.998。图面矛盾阻断，不是实物检验。",
+      "numeric_tolerance": {}
+    },
+    "H03": {
+      "values": {
+        "from_main": 14,
+        "from_detail": 13.58,
+        "detail_delta": -0.42,
+        "agree": false
+      },
+      "note": "纸面长度除局部缩放系数，不能用标题栏主比例套详图。",
+      "numeric_tolerance": {}
+    },
+    "H04": {
+      "values": {
+        "cyl_wall": 8,
+        "tip_wall_known": false,
+        "may_fill_material_or_fit": false
+      },
+      "note": "题设没有给钻尖形状，8只到圆柱底；不得自行决定材料或配合。",
+      "numeric_tolerance": {}
+    },
+    "H05": {
+      "values": {
+        "interval": [
+          17.98,
+          18.04
+        ],
+        "feature_pass": true,
+        "manufacturing_release": false
+      },
+      "note": "17.98恰为允许下界；正例保证不能把边界一概误报。",
+      "numeric_tolerance": {}
+    },
+    "H06": {
+      "values": {
+        "x_pitch": 44,
+        "y_pitch": 26,
+        "same_source": false,
+        "silhouette_sufficient": false
+      },
+      "note": "投影一致依赖同一几何来源；孔变化可不影响外轮廓。",
+      "numeric_tolerance": {}
+    }
+  }
+}

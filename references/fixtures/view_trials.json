@@ -1,0 +1,98 @@
+[
+  {
+    "code": "N13",
+    "stock": [
+      108,
+      22,
+      58
+    ],
+    "notch": [
+      22,
+      12
+    ],
+    "holes": [
+      {
+        "entry": [
+          44,
+          0,
+          28
+        ],
+        "axis": "+Y",
+        "diameter": 24,
+        "depth": 22
+      }
+    ]
+  },
+  {
+    "code": "N14",
+    "stock": [
+      60,
+      112,
+      26
+    ],
+    "notch": [
+      0,
+      0
+    ],
+    "holes": [
+      {
+        "entry": [
+          30,
+          29,
+          0
+        ],
+        "axis": "+Z",
+        "diameter": 16,
+        "depth": 26,
+        "seat": [
+          28,
+          10
+        ]
+      },
+      {
+        "entry": [
+          30,
+          84,
+          0
+        ],
+        "axis": "+Z",
+        "diameter": 20,
+        "depth": 16
+      }
+    ]
+  },
+  {
+    "code": "N15",
+    "stock": [
+      24,
+      64,
+      112
+    ],
+    "notch": [
+      0,
+      0
+    ],
+    "holes": [
+      {
+        "entry": [
+          0,
+          24,
+          30
+        ],
+        "axis": "+X",
+        "diameter": 20,
+        "depth": 16
+      },
+      {
+        "entry": [
+          0,
+          40,
+          82
+        ],
+        "axis": "+X",
+        "diameter": 24,
+        "depth": 24
+      }
+    ]
+  }
+]

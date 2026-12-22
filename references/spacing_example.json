@@ -1,0 +1,23 @@
+{
+  "dims": [
+    {
+      "id": "spacing",
+      "view": 1,
+      "vertical": false,
+      "side": 1,
+      "text_size": [
+        9,
+        3.5
+      ],
+      "a": [
+        90,
+        144
+      ],
+      "b": [
+        150,
+        146
+      ]
+    }
+  ],
+  "holes": []
+}

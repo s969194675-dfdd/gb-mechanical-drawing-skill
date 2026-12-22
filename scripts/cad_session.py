@@ -1,0 +1,230 @@
+"""Exclusive hidden AutoCAD sessions and immutable native readback."""
+
+import json
+import subprocess
+import time
+from contextlib import contextmanager
+from pathlib import Path
+
+import pythoncom
+import win32com.client as com
+import win32process
+
+from _common import sha
+from gb_cad_engine import AUTOCAD_PROGIDS, GBDrawing, RP
+
+
+def _idle():
+    processes = subprocess.check_output(
+        ["tasklist", "/FI", "IMAGENAME eq acad.exe", "/FO", "CSV", "/NH"]
+    )
+    if "acad.exe" in processes.decode(errors="replace").lower():
+        raise RuntimeError("AutoCAD already active")
+
+
+@contextmanager
+def _guard(action, cleanup):
+    """Preserve the primary exception and report cleanup failures as notes."""
+    try:
+        yield
+    except BaseException as primary:
+        try:
+            cleanup()
+        except Exception as secondary:
+            primary.add_note(f"{action} failed: {type(secondary).__name__}: {secondary}")
+        raise
+    else:
+        cleanup()
+
+
+def _shutdown(app):
+    """Only release the hidden instance we launched, never another ROT entry."""
+    time.sleep(3)
+    if app.Visible:
+        return
+    while app.Documents.Count and not app.Visible:
+        blank = app.ActiveDocument
+        if blank.FullName or blank.ModelSpace.Count or blank.GetVariable("DBMOD"):
+            return
+        count = int(app.Documents.Count)
+        blank.Close(False)
+        time.sleep(1)
+        if int(app.Documents.Count) >= count:
+            raise RuntimeError("dedicated blank document did not close")
+    time.sleep(2)
+    if not app.Visible and not app.Documents.Count:
+        app.Quit()
+
+
+def _start():
+    for progid in AUTOCAD_PROGIDS:
+        _idle()
+        try:
+            starter = com.DispatchEx(progid)
+        except pythoncom.com_error as exc:
+            if exc.hresult not in (-2147221005, -2147221164):
+                raise
+            continue
+        try:
+            for _ in range(80):
+                try:
+                    app = RP(com.GetActiveObject(progid))
+                    handle = int(app.HWND)
+                    if handle and handle == int(starter.HWND):
+                        return app, win32process.GetWindowThreadProcessId(handle)[1]
+                except (pythoncom.com_error, AttributeError):
+                    pass
+                time.sleep(1)
+            raise RuntimeError("no dedicated CAD session")
+        except BaseException:
+            with _guard("startup rollback", lambda: _shutdown(RP(starter))):
+                raise
+    raise RuntimeError("no registered AutoCAD version")
+
+
+def _pdf(app, saved=None):
+    probe = app.Documents.Add("acadiso.dwt")
+    with _guard("close PDFSHX probe", lambda: probe.Close(False)):
+        if saved is not None and int(probe.GetVariable("PDFSHX")) != saved:
+            probe.SetVariable("PDFSHX", com.VARIANT(pythoncom.VT_I2, saved))
+        return int(probe.GetVariable("PDFSHX"))
+
+
+def _finish(app, saved, out, report):
+    time.sleep(2)
+    report["PDFSHX"] = [saved, _pdf(app, saved)]
+    with (out / "native_readback.json").open("x", encoding="utf8") as f:
+        json.dump(report, f, ensure_ascii=False, indent=2, allow_nan=False)
+    if report["PDFSHX"][1] != saved:
+        raise RuntimeError("PDFSHX restore failed")
+
+
+@contextmanager
+def session(out):
+    out = Path(out).resolve()
+    _idle()
+    if out.exists():
+        raise FileExistsError(out)
+    pythoncom.CoInitialize()
+    with _guard("COM uninitialize", pythoncom.CoUninitialize):
+        app, pid = _start()
+        with _guard("close dedicated CAD", lambda: _shutdown(app)):
+            if app.Visible:
+                raise RuntimeError("unexpected visible instance")
+            report = dict(version=app.Version, sheets=[])
+            print("Started", app.Version, pid, flush=True)
+            saved = _pdf(app)
+            # Reserve only after startup. If another job wins the race, never reuse it.
+            out.mkdir(exist_ok=False)
+            with _guard("restore PDFSHX or write receipt", lambda: _finish(app, saved, out, report)):
+                yield app, report
+
+
+def _drawing(app, paper):
+    for attempt in range(2):
+        before = int(app.Documents.Count)
+        time.sleep(3)
+        try:
+            return GBDrawing(app, paper=paper)
+        except AttributeError:
+            if app.Visible or int(app.Documents.Count) != before + 1:
+                raise
+            blank = app.ActiveDocument
+            if blank.FullName or blank.ModelSpace.Count:
+                raise
+            blank.Close(False)
+            if attempt:
+                raise
+            time.sleep(4)
+
+
+def _readback(app, path):
+    time.sleep(3)
+    for _ in range(35):
+        if app.GetAcadState().IsQuiescent:
+            break
+        time.sleep(0.4)
+    else:
+        raise RuntimeError("AutoCAD busy")
+    path = Path(path).resolve()
+    opened = app.Documents.Open(str(path), True)
+    with _guard("close readback", lambda: opened.Close(False)):
+        time.sleep(3)
+        active = app.ActiveDocument
+        if not active.ReadOnly or Path(active.FullName).resolve() != path:
+            raise RuntimeError("unexpected readback identity")
+        opened = active
+        opened.Regen(1)
+        dims = []
+        labels = {}
+        hatches = []
+        for i in range(opened.ModelSpace.Count):
+            e = opened.ModelSpace.Item(i)
+            name = e.ObjectName
+            if "Dim" in name:
+                dims.append(
+                    [
+                        str(e.Handle),
+                        name,
+                        float(e.Measurement),
+                        float(e.LinearScaleFactor),
+                        str(e.TextOverride),
+                    ]
+                )
+            if name == "AcDbHatch":
+                try:
+                    area = float(e.Area)
+                except Exception:
+                    e.Evaluate()
+                    opened.Regen(1)
+                    time.sleep(0.5)
+                    area = float(e.Area)
+                hatches.append([str(e.Handle), area])
+            if name == "AcDbMText":
+                a, b = e.GetBoundingBox()
+                labels[str(e.Handle)] = [a[0], a[1], b[0], b[1]]
+        return dict(count=opened.ModelSpace.Count, dims=dims, labels=labels, hatches=hatches)
+
+
+
+def render(app, report, code, paper, stem, emit, source, digest, *, answer=False):
+    paths = [stem.with_suffix(ext) for ext in (".dwg", ".pdf", ".dxf")]
+    if any(p.exists() for p in paths):
+        raise FileExistsError(stem)
+    if sha(source) != digest:
+        raise RuntimeError("changed source")
+    time.sleep(2)
+    draw = _drawing(app, paper)
+    try:
+        layout = emit(draw)
+        draw.save_and_plot(*paths)
+    except BaseException:
+        with _guard("close failed drawing", lambda: draw.doc.Close(False)):
+            raise
+    sig = {p.name: sha(p) for p in paths}
+    row = _readback(app, paths[0])
+    time.sleep(2)
+    if sha(source) != digest or not all(sig[p.name] == sha(p) for p in paths):
+        raise RuntimeError("unexpected mutation")
+    row.update(code=code, sha256=sig, layout=layout, readonly_reopen=True)
+    if answer:
+        row.pop("hatches")
+        row["answer_sha256"] = digest
+    else:
+        row["source_sha256"] = digest
+    report["sheets"].append(row)
+    print(code, row["count"], len(row["dims"]), flush=True)
+
+
+def review_batch(out, batch, review):
+    bad = []
+    for code, path, _, _ in batch:
+        result = review(out, code, path)
+        with (out / (code + "_check.json")).open("x", encoding="utf8") as f:
+            json.dump(result, f, ensure_ascii=False, indent=2, allow_nan=False)
+        print(code, result["status"], flush=True)
+        if not result["status"].startswith("PASS_"):
+            bad.append(code)
+    if bad:
+        print("Review required:", ",".join(bad))
+    return int(bool(bad))

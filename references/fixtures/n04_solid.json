@@ -1,0 +1,59 @@
+{
+  "kind": "difference",
+  "left": {
+    "kind": "box",
+    "lo": [
+      0,
+      -28,
+      0
+    ],
+    "hi": [
+      96,
+      28,
+      40
+    ]
+  },
+  "right": {
+    "kind": "union",
+    "left": {
+      "kind": "union",
+      "left": {
+        "kind": "cylinder",
+        "a": [
+          17,
+          0,
+          -20
+        ],
+        "b": [
+          77,
+          0,
+          60
+        ],
+        "radius": 6
+      },
+      "right": {
+        "kind": "cylinder",
+        "a": [
+          47,
+          -40,
+          20
+        ],
+        "b": [
+          47,
+          40,
+          20
+        ],
+        "radius": 8
+      }
+    },
+    "right": {
+      "kind": "sphere",
+      "center": [
+        81,
+        0,
+        40
+      ],
+      "radius": 7.5
+    }
+  }
+}

@@ -1,0 +1,135 @@
+{
+  "schema": 1,
+  "batch": "GB-SECTION-03",
+  "cases": [
+    {
+      "id": "H21",
+      "split": "practice",
+      "topic": "台阶通孔与反向盲孔",
+      "prompt": "In section x=[0,84], z=[0,20], an axial through bore at x=32 has radius 4, counterbored from z=20 down to z=15 with radius 8. A second radius 5 flat blind bore at x=62 runs from z=0 to z=9. Cut through both centers. Give ascending x intervals of material at z=6 and the exposed counterbore shoulder intervals at z=15. Can the shoulder cross the through bore as a material edge?",
+      "fields": {
+        "material": "list",
+        "shoulders": "list",
+        "cross": "bool"
+      }
+    },
+    {
+      "id": "H22",
+      "split": "practice",
+      "topic": "偏心弦截面",
+      "prompt": "A rectangular block spans x=0..70 and z=0..18. Two through bores parallel to z have (x,y,r)=(26,0,5) and (50,10,4). Cut at y=3. Give ascending material x intervals at z=9, count of bores cut and paper width of the first cut void at scale 3:2.",
+      "fields": {
+        "material": "list",
+        "count": "int",
+        "paper_width": "int"
+      }
+    },
+    {
+      "id": "H23",
+      "split": "practice",
+      "topic": "偏离小孔轴线",
+      "prompt": "A block has z=0..24. One z through bore centered at (x,y)=(35,0) has radius 5 and a concentric radius 10 counterbore z=17..24. Plane y=6. Give all ascending void x intervals at z=20, whether the small through bore is cut and the uninterrupted material floor width across the recess between its two cut walls at z=17.",
+      "fields": {
+        "voids": "list",
+        "small_cut": "bool",
+        "floor": "int"
+      }
+    },
+    {
+      "id": "H24",
+      "split": "practice",
+      "topic": "多层同轴截面",
+      "prompt": "A rotational body has only full cylinders and horizontal faces. At z=6 the active boundary radii about (0,0) are 5, 10, 14, 20. Exterior is air. Cut at y=0. Give all material x intervals at z=6 in ascending order and total material length at this level.",
+      "fields": {
+        "material": "list",
+        "total": "int"
+      }
+    },
+    {
+      "id": "H25",
+      "split": "practice",
+      "topic": "标注避让",
+      "prompt": "Paper coordinates. Each horizontal dimension rail spans x=20..80. Its centered text box spans x=43..57 and y=rail+1..rail+5. An obstacle spans x=45..55 and y=48..53. Use the first valid candidate from [44,50,56,62]; both rail and text must stay at least 1 away from the obstacle. Ignore extension lines. Give rail y and text center [x,y].",
+      "fields": {
+        "rail": "int",
+        "center": "list"
+      }
+    },
+    {
+      "id": "H26",
+      "split": "practice",
+      "topic": "局部断边",
+      "prompt": "At x=0 and 12 a detail shows two holes of radius 4. A broken-out section represents only that pair. A full regular row would add a third hole at x=24. If the row is continuous, give the first x of the third void and length of overlap of that void with the window x=-7..23. Does the two-hole detail alone prove that the third hole actually exists?",
+      "fields": {
+        "entry": "int",
+        "overlap": "int",
+        "proven": "bool"
+      }
+    },
+    {
+      "id": "H27",
+      "split": "practice",
+      "topic": "不完整圆柱证据",
+      "prompt": "A source extractor reports axis z, center x=12,y=0, radius 6, x bounds [6,18], y bounds [-3,6]. There are no trimming loops or surface normals. Is it safe to reconstruct an untrimmed full cylinder from this face? Does the radius alone establish a through bore?",
+      "fields": {
+        "full": "bool",
+        "through": "bool"
+      }
+    },
+    {
+      "id": "H28",
+      "split": "practice",
+      "topic": "不对称阶梯与标注",
+      "prompt": "A block spans z=0..32. At x=41 a flat blind hole of diameter 10 goes down 21 from z=32. A coaxial diameter 18 counterbore is 6 deep from that same top surface. Center-plane section. Paper transform (u,v)=(15+0.5*x,44+0.5*z). Give bottom z of blind hole, remaining bottom thickness, ascending paper u intervals for both shoulders and paper v for shoulder plane.",
+      "fields": {
+        "bottom": "int",
+        "remaining": "int",
+        "shoulders": "list",
+        "v": "int"
+      }
+    },
+    {
+      "id": "H29",
+      "split": "practice",
+      "topic": "偏心复合剖切",
+      "prompt": "Stock is a circular disk x^2+y^2<=625 and z=0..30. Vertical bore A centered at (-9,4) has through radius 5 and top counterbore radius 10 down to z=21. Blind bore B centered at (10,7) has radius 6 and enters from z=0 up to z=16. Cut y=7. Give ascending x intervals of material at z=10 and z=24. Give total length of exposed A shoulders in this plane. Round to 4 decimal places.",
+      "fields": {
+        "low": "list",
+        "high": "list",
+        "length": "float"
+      }
+    },
+    {
+      "id": "H30",
+      "split": "practice",
+      "topic": "全局避让",
+      "prompt": "Choose one rail y for each dimension A,B,C, lexicographically smallest feasible [A,B,C]. All rails cover the same x span. A candidates [38,46,54], B candidates [38,46], C candidates [46,54,62]. Each rail and its centered text reserve a full-width closed y band from y-1 to y+6. Bands must have clear gap at least 2 (touch is gap 0). A fixed obstacle occupies y=66..69, also requiring gap at least 2. If no solution return [] for rails. Then remove only C and give smallest feasible [A,B] with other rules unchanged.",
+      "fields": {
+        "rails": "list",
+        "after": "list"
+      }
+    },
+    {
+      "id": "H31",
+      "split": "practice",
+      "topic": "三角阵列与避让",
+      "prompt": "All vertical holes are through with radius 3. Centers are rows y=0 and y=5. On row 0 all integer multiples of 8 occur except x=8. Row 5 uses x=4+8k for all integers k except k=1. Take the section at y=2.4 and clip it to x=[-5,21]. The stock fills this entire x range before drilling. Give all clipped void x intervals in ascending order, then the total remaining material width. Round to 4 decimals.",
+      "fields": {
+        "voids": "list",
+        "width": "float"
+      }
+    },
+    {
+      "id": "H32",
+      "split": "practice",
+      "topic": "双面错位盲孔",
+      "prompt": "A 20 thick slab spans z=0..20. Bore A at (0,0) radius 5 extends from z=20 down to z=8. Bore B at (8,0) radius 4 extends from z=0 up to z=10. Both flat. Is there a connected open path through both cavities from top to bottom in 3D? In the plane y=3 give both void x intervals at z=9, the minimum horizontal gap between these intervals there and whether there is such a path confined to this cut plane. Round to 4 decimals.",
+      "fields": {
+        "connected": "bool",
+        "voids": "list",
+        "gap": "float",
+        "cut_path": "bool"
+      }
+    }
+  ]
+}

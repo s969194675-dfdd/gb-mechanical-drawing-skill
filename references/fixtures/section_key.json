@@ -1,0 +1,276 @@
+{
+  "schema": 1,
+  "batch": "GB-SECTION-03",
+  "key": {
+    "H21": {
+      "values": {
+        "material": [
+          [
+            0,
+            28
+          ],
+          [
+            36,
+            57
+          ],
+          [
+            67,
+            84
+          ]
+        ],
+        "shoulders": [
+          [
+            24,
+            28
+          ],
+          [
+            36,
+            40
+          ]
+        ],
+        "cross": false
+      },
+      "note": "通孔内无台肩。反向盲孔在 z=6 仍为空腔。",
+      "numeric_tolerance": {
+        "material": 1e-07,
+        "shoulders": 1e-07,
+        "cross": 1e-07
+      }
+    },
+    "H22": {
+      "values": {
+        "material": [
+          [
+            0,
+            22
+          ],
+          [
+            30,
+            70
+          ]
+        ],
+        "count": 1,
+        "paper_width": 12
+      },
+      "note": "第一孔的半弦长为 4，第二孔不相交。",
+      "numeric_tolerance": {
+        "material": 1e-07,
+        "count": 1e-07,
+        "paper_width": 1e-07
+      }
+    },
+    "H23": {
+      "values": {
+        "voids": [
+          [
+            27,
+            43
+          ]
+        ],
+        "small_cut": false,
+        "floor": 16
+      },
+      "note": "剖切面偏离小孔。大孔截出的弦长为 16，底部材料连续。",
+      "numeric_tolerance": {
+        "voids": 1e-07,
+        "small_cut": 1e-07,
+        "floor": 1e-07
+      }
+    },
+    "H24": {
+      "values": {
+        "material": [
+          [
+            -20,
+            -14
+          ],
+          [
+            -10,
+            -5
+          ],
+          [
+            5,
+            10
+          ],
+          [
+            14,
+            20
+          ]
+        ],
+        "total": 22
+      },
+      "note": "从外部空气起依次穿越边界，分别累加 6、5、5、6。",
+      "numeric_tolerance": {
+        "material": 1e-07,
+        "total": 1e-07
+      }
+    },
+    "H25": {
+      "values": {
+        "rail": 56,
+        "center": [
+          50,
+          59
+        ]
+      },
+      "note": "44 的字框与障碍重叠，50 的尺寸线被挡，56 可用。",
+      "numeric_tolerance": {
+        "rail": 1e-07,
+        "center": 1e-07
+      }
+    },
+    "H26": {
+      "values": {
+        "entry": 20,
+        "overlap": 3,
+        "proven": false
+      },
+      "note": "相邻孔能否外推取决于源模型。20 到 23 是有条件重叠区。",
+      "numeric_tolerance": {
+        "entry": 1e-07,
+        "overlap": 1e-07,
+        "proven": 1e-07
+      }
+    },
+    "H27": {
+      "values": {
+        "full": false,
+        "through": false
+      },
+      "note": "圆柱面在 y 负侧被裁短，孔深和内外属性也缺少依据。",
+      "numeric_tolerance": {
+        "full": 1e-07,
+        "through": 1e-07
+      }
+    },
+    "H28": {
+      "values": {
+        "bottom": 11,
+        "remaining": 11,
+        "shoulders": [
+          [
+            31,
+            33
+          ],
+          [
+            38,
+            40
+          ]
+        ],
+        "v": 57
+      },
+      "note": "盲孔底部为 32−21。台肩的实物区间为 32～36 和 46～50，台肩高 26。",
+      "numeric_tolerance": {
+        "bottom": 1e-07,
+        "remaining": 1e-07,
+        "shoulders": 1e-07,
+        "v": 1e-07
+      }
+    },
+    "H29": {
+      "values": {
+        "low": [
+          [
+            -24,
+            -13
+          ],
+          [
+            -5,
+            4
+          ],
+          [
+            16,
+            24
+          ]
+        ],
+        "high": [
+          [
+            -24,
+            -18.5394
+          ],
+          [
+            0.5394,
+            24
+          ]
+        ],
+        "length": 11.0788
+      },
+      "note": "外弦半长 24。A 小孔半弦长 4，大孔半弦长为 √91，台肩总长为两者之差的两倍。",
+      "numeric_tolerance": {
+        "low": 5.1e-05,
+        "high": 5.1e-05,
+        "length": 5.1e-05
+      }
+    },
+    "H30": {
+      "values": {
+        "rails": [],
+        "after": [
+          54,
+          38
+        ]
+      },
+      "note": "8 mm 的相邻候选间净距只有 1 mm，62 受障碍阻挡。去掉 C 后只有 54、38 可用。",
+      "numeric_tolerance": {
+        "rails": 1e-07,
+        "after": 1e-07
+      }
+    },
+    "H31": {
+      "values": {
+        "voids": [
+          [
+            -5,
+            -2.5033
+          ],
+          [
+            -1.8,
+            1.8
+          ],
+          [
+            2.5033,
+            5.4967
+          ],
+          [
+            14.2,
+            17.8
+          ],
+          [
+            18.5033,
+            21
+          ]
+        ],
+        "width": 10.8133
+      },
+      "note": "两排截弦半长分别为 1.8 和 √2.24。先裁剪左右边界，再对剩余区间求和。",
+      "numeric_tolerance": {
+        "voids": 5.1e-05,
+        "width": 5.1e-05
+      }
+    },
+    "H32": {
+      "values": {
+        "connected": true,
+        "voids": [
+          [
+            -4,
+            4
+          ],
+          [
+            5.3542,
+            10.6458
+          ]
+        ],
+        "gap": 1.3542,
+        "cut_path": false
+      },
+      "note": "轴线距 8 小于半径和 9，深度重叠 2。偏移 3 后两孔的弦不相交。",
+      "numeric_tolerance": {
+        "connected": 5.1e-05,
+        "voids": 5.1e-05,
+        "gap": 5.1e-05,
+        "cut_path": 5.1e-05
+      }
+    }
+  }
+}

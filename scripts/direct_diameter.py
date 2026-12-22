@@ -1,0 +1,176 @@
+"""Direct, non-foreshortened diameter measurements on a 1:1 model-space sheet.
+Compare expected circle, native dimension endpoints, actual dimension-block graphics
+and plotted triangles. A shelf leader by itself cannot satisfy this check.
+"""
+import argparse
+import json
+import math
+from pathlib import Path
+import re
+import fitz
+from sheet_scan import audit, get, xy, blocks
+
+EPS=.01
+PLOT=.20
+MULT_RE=r'(?:×|\\U\+00[Dd]7)'
+DIAM_RE=r'(?:[∅ØΦ⌀φ]|%%[cC]|\\U\+(?:2205|00[Dd]8|03[Aa]6|2300|03[Cc]6))'
+SINGLE_MTEXT_RE=re.compile(r'(?:[∅ØΦ⌀φ]|%%c)(\d+(?:\.\d+)?)')
+GROUP_OVERRIDE_RE=re.compile(rf'([1-9]\d*){MULT_RE}{DIAM_RE}?<>')
+GROUP_MTEXT_RE=re.compile(rf'([1-9]\d*){MULT_RE}{DIAM_RE}(\d+(?:\.\d+)?)')
+
+
+def _parse_target(item):
+    if not isinstance(item,(list,tuple)) or len(item) not in (3,4):
+        raise ValueError('invalid target')
+    if len(item)==3:
+        x,y,d=item
+        count=None
+    else:
+        x,y,d,count=item
+        if isinstance(count,bool) or not isinstance(count,int) or count<2:
+            raise ValueError('invalid group count')
+    if (any(isinstance(v,bool) or not isinstance(v,(int,float)) or not math.isfinite(v) for v in (x,y,d))
+            or not d>0):
+        raise ValueError('invalid target')
+    return x,y,d,count
+
+
+def _dxf_float(value):
+    try:
+        return float(value)
+    except (TypeError,ValueError):
+        return math.nan
+
+
+def _override_ok(value,count):
+    if not isinstance(value,str):
+        return False
+    if count is None:
+        return value in ('','<>','%%c<>')
+    m=GROUP_OVERRIDE_RE.fullmatch(value)
+    return bool(m and int(m.group(1))==count)
+
+
+def _mtext_ok(text,d,count):
+    if len(text)!=1 or not isinstance(text[0],str):
+        return False
+    if count is None:
+        m=SINGLE_MTEXT_RE.fullmatch(text[0])
+        return bool(m and abs(float(m.group(1))-d)<=EPS)
+    m=GROUP_MTEXT_RE.fullmatch(text[0])
+    return bool(m and int(m.group(1))==count and abs(float(m.group(2))-d)<=EPS)
+
+
+def graphic(pdf):
+    arrows,lines=[],[]
+    with fitz.open(pdf) as doc:
+        if len(doc)!=1: raise ValueError('single-page PDF required')
+        page=doc[0]
+        def millimeters(pt):
+            return (pt.x*25.4/72, (page.rect.height-pt.y)*25.4/72)
+        for p in page.get_drawings():
+            edges=[(millimeters(s[1]),millimeters(s[2])) for s in p['items'] if s[0]=='l']
+            if p['fill'] is not None and len(edges)==3 and len(p['items'])==3:
+                points=list({v for e in edges for v in e})
+                if len(points)==3:arrows.append(points)
+            elif p['color'] is not None and p.get('dashes') in ('[] 0',None):
+                lines.extend(edges)
+    return arrows,lines
+
+
+def marked(points,tip,opposite,tol):
+    """Apex on the rim, short base normal to diameter, triangle not a hairline."""
+    if len(points)!=3:return False
+    i=min(range(3),key=lambda k:math.dist(points[k],tip))
+    if math.dist(points[i],tip)>tol:return False
+    a,b=[p for k,p in enumerate(points) if k!=i]
+    dx,dy=(opposite[0]-tip[0],opposite[1]-tip[1])
+    norm=math.hypot(dx,dy)
+    if norm<=2*tol:return False
+    ux,uy=dx/norm,dy/norm
+    mid=((a[0]+b[0])/2-tip[0],(a[1]+b[1])/2-tip[1])
+    return (.25<=math.dist(a,b)<=2 and 1<=math.hypot(*mid)<=5 and
+            abs((a[0]-b[0])*ux+(a[1]-b[1])*uy)<=tol+.01 and
+            abs(mid[0]*uy-mid[1]*ux)<=tol+.01)
+
+
+def heads(triangles,a,b,tol):
+    return [sum(marked(tri,pt,other,tol) for tri in triangles) for pt,other in ((a,b),(b,a))]
+
+
+def spans(lines,a,b,tol):
+    length=math.dist(a,b)
+    if not length>tol:return False
+    ux,uy=(b[0]-a[0])/length,(b[1]-a[1])/length
+    for u,v in lines:
+        if max(abs((x-a[0])*uy-(y-a[1])*ux) for x,y in (u,v))>tol:continue
+        t=sorted((x-a[0])*ux+(y-a[1])*uy for x,y in (u,v))
+        if t[0]<=tol and t[1]>=length-tol:return True
+    return False
+
+
+def check(path,expected,*,scale=1):
+    path=Path(path)
+    if (isinstance(scale,bool) or not isinstance(scale,(int,float))
+            or not (scale>0 and math.isfinite(scale)) or not expected
+            or isinstance(expected,(str,bytes,dict))):
+        raise ValueError('supply expected [x,y,real diameter] or [x,y,real diameter,count] for all direct circular dimensions')
+    targets=[_parse_target(item) for item in expected]
+    if not targets:
+        raise ValueError('supply expected [x,y,real diameter] or [x,y,real diameter,count] for all direct circular dimensions')
+    entities=audit.parse_dxf(path)[1]
+    defs=blocks(path)
+    triangles,lines=graphic(path.with_suffix('.pdf'))
+    source=[e['tags'] for e in entities if e['kind']=='CIRCLE' and get(e['tags'],8).startswith('01')]
+    dims=[e['tags'] for e in entities if e['kind']=='DIMENSION' and int(get(e['tags'],70))&15==3]
+    rows=[]
+    for x,y,d,count in targets:
+        center=(x,y)
+        r=d*scale/2
+        errors=[]
+        circles=[t for t in source if math.dist(xy(t),center)<=EPS and abs(float(get(t,40))-r)<=EPS]
+        if len(circles)!=1 or any(int(get(t,i,0)) for t in circles for i in (60,67)):errors.append('MOUTH')
+        def matches(t):
+            u,v=xy(t),xy(t,15)
+            return (math.dist(((u[0]+v[0])/2,(u[1]+v[1])/2),center)<=EPS
+                    and abs(math.dist(u,v)-2*r)<=EPS)
+        hits=[t for t in dims if matches(t)]
+        row=dict(center=center,diameter=d,errors=errors)
+        if count is not None:row['count']=count
+        rows.append(row)
+        if len(hits)!=1:
+            errors.append('DIAMETER_ENTITY')
+            continue
+        t=hits[0]
+        dims.remove(t)
+        a,b=xy(t),xy(t,15)
+        if (not _override_ok(get(t,1),count) or not abs(_dxf_float(get(t,42,'nan'))-d)<=EPS
+                or int(get(t,60,0)) or int(get(t,67,0)) or not get(t,8).startswith('07')):
+            errors.append('DIMENSION_VALUE')
+        inside=defs.get(get(t,2),[])
+        parts=lambda k:[e['tags'] for e in inside if e['kind']==k and not int(get(e['tags'],60,0))]
+        solids=[[xy(v,n) for n in (10,11,12)] for v in parts('SOLID')]
+        strokes=[(xy(v),xy(v,11)) for v in parts('LINE')]
+        text=[get(v,1) for v in parts('MTEXT')]
+        if not _mtext_ok(text,d,count):
+            errors.append('DIAMETER_TEXT')
+        dh,ph=heads(solids,a,b,EPS),heads(triangles,a,b,PLOT)
+        if dh!=[1,1] or len(solids)!=2:errors.append('DXF_ARROWS')
+        if ph!=[1,1]:errors.append('PDF_ARROWS')
+        if not spans(strokes,a,b,EPS):errors.append('DXF_SPAN')
+        if not spans(lines,a,b,PLOT):errors.append('PDF_SPAN')
+        row.update(handle=get(t,5),ends=[a,b],block_arrows=dh,printed_arrows=ph,text=text)
+    return dict(status='REVIEW' if dims or any(r['errors'] for r in rows) else 'PASS_DIRECT',
+                checks=rows,unmatched=[get(t,5) for t in dims])
+
+
+if __name__=='__main__':
+    cli=argparse.ArgumentParser(description=__doc__)
+    cli.add_argument('dxf',type=Path)
+    cli.add_argument('expected',help='JSON array of [paper X, paper Y, real diameter] or [paper X, paper Y, real diameter, count]')
+    cli.add_argument('--scale',type=float,default=1.)
+    a=cli.parse_args()
+    out=check(a.dxf,json.loads(a.expected),scale=a.scale)
+    print(json.dumps(out,indent=2,ensure_ascii=False,allow_nan=False))
+    raise SystemExit(int(out['status']!='PASS_DIRECT'))
+

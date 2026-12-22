@@ -1,0 +1,182 @@
+{
+  "schema": 1,
+  "batch": "GB-DRILL-01",
+  "cases": [
+    {
+      "id": "T01",
+      "split": "practice",
+      "topic": "第一角视图",
+      "prompt": "采用第一角画法。主视图中心纸面坐标(100,110) mm，纸面X向右、Y向上；指定俯视图中心比主视图竖向相距55 mm、左视图中心横向相距80 mm。给出两视图中心；不要替换为第三角。",
+      "fields": {
+        "top_x": "mm",
+        "top_y": "mm",
+        "left_x": "mm",
+        "left_y": "mm"
+      }
+    },
+    {
+      "id": "T02",
+      "split": "practice",
+      "topic": "盲螺纹孔深度",
+      "prompt": "一块厚20 mm的板，从上表面加工 M8×1.25-6H 盲孔。题设要求完整螺纹深10 mm、底钻圆柱段深14 mm、预留钻尖再额外深入2 mm。候选图把螺纹注为 M8×1.25-6H THRU。回填完整螺纹深、底钻圆柱段深、最薄剩余壁厚，以及候选贯穿表述是否正确。",
+      "fields": {
+        "thread_depth": "mm",
+        "drill_cyl_depth": "mm",
+        "remaining": "mm",
+        "through_ok": "true/false"
+      }
+    },
+    {
+      "id": "T03",
+      "split": "practice",
+      "topic": "位置度与基准顺序",
+      "prompt": "4×Ø8通孔；底面A、长边B、短边C；图纸要求 ⌀0.16 | A | B | C。假定轴线理想垂直，轴线相对基本坐标只有平面平移。按孔1至4顺序给出的 (dx,dy) 为 (0,0),(.048,.064),(.081,.020),(−.030,.040) mm。按直径值 2·hypot(dx,dy) 算四孔结果，报超差孔号（数组），另给要求的基准顺序（数组）。不添加材料条件。",
+      "fields": {
+        "p1": "mm",
+        "p2": "mm",
+        "p3": "mm",
+        "p4": "mm",
+        "failed": "整数数组",
+        "datums": "字母数组"
+      }
+    },
+    {
+      "id": "T04",
+      "split": "practice",
+      "topic": "功能尺寸链",
+      "prompt": "假设所有区间端点都可出现，定位销直径为 [11.980,12.000] mm，配孔直径 [12.010,12.030] mm。给出直径间隙最小和最大值、是否可能产生过盈。只按已给端点算，不新增自拟配合等级。",
+      "fields": {
+        "minimum": "mm",
+        "maximum": "mm",
+        "interference_possible": "true/false"
+      }
+    },
+    {
+      "id": "T05",
+      "split": "practice",
+      "topic": "二维出图比例回读",
+      "prompt": "模型基准长80 mm，标题栏 1:2。最终 PDF 中这一段实测36 mm，旁边图框纸张尺寸与声明一致。回答应有纸面长度、有符号偏差（实际−应有）、是否可以仅凭纸幅正确放行。",
+      "fields": {
+        "expected_paper": "mm",
+        "signed_delta": "mm",
+        "paper_size_sufficient": "true/false"
+      }
+    },
+    {
+      "id": "T06",
+      "split": "practice",
+      "topic": "同号换版与输出",
+      "prompt": "两份 PDF 的标题栏图号均为 P17。最终交付需要 B 版，候选 PDF 的文件指纹匹配 A 版封存清单；原生 DXF 指纹匹配 B 版。已知画面上没有可独立读出的修订栏。回答是否同版可交付，且不得凭标题栏同号放行。",
+      "fields": {
+        "release": "true/false",
+        "identity_only_sufficient": "true/false"
+      }
+    },
+    {
+      "id": "H01",
+      "split": "holdout",
+      "topic": "同轴阶梯盲孔的剖视",
+      "prompt": "92×64×28 mm 块，底面 z=0。孔轴距两基准边 x=31/y=22。从上表面加工 Ø9.5 盲孔，规定深16 mm仅计圆柱段；同轴 Ø16 沉台从上表面深5 mm；钻尖夹角118°。给出沉台肩面 z、圆柱/钻尖交界 z、钻尖最低 z、最薄底壁，以及是否允许在轴剖用贯穿孔表达。",
+      "fields": {
+        "shoulder_z": "mm",
+        "cyl_end_z": "mm",
+        "tip_z": "mm",
+        "bottom_wall": "mm",
+        "through_ok": "true/false"
+      }
+    },
+    {
+      "id": "H02",
+      "split": "holdout",
+      "topic": "折转剖切",
+      "prompt": "90×60×26 mm 块，有竖直通孔 (x,y)=(24,18) Ø10 与 (62,42) Ø14，坐标均从同一角点起。沿 y=18 切到 x=45，折转至 y=42，再沿 x 正向通过第二个孔，剖视向 +Y。给出剖视横坐标上两个孔洞的区间（各为从小到大的数组）、贯穿高度，以及是否应将折转处画为零件实体边。",
+      "fields": {
+        "hole1": "mm数组",
+        "hole2": "mm数组",
+        "height": "mm",
+        "jog_is_edge": "true/false"
+      }
+    },
+    {
+      "id": "T07",
+      "split": "practice",
+      "topic": "长圆槽边界",
+      "prompt": "62×38×8 mm 的板，贯穿长圆槽由半径5 mm的圆沿（21,19）到（41,19）扫掠。给槽总长、宽、去料面积与体积；若端部圆弧与直线错开0.2 mm，而包围盒未变，回答是否可判为闭合。",
+      "fields": {
+        "length": "mm",
+        "width": "mm",
+        "area": "mm²",
+        "volume": "mm³",
+        "closed_with_gap": "true/false"
+      }
+    },
+    {
+      "id": "T08",
+      "split": "practice",
+      "topic": "配置与BOM展开",
+      "prompt": "装配配置：BASE×1；两个相同的子模块，每模块含 BRKT×1、PIN×2、W6-CS×4、BOLT-M6×2。顶层另外装 W6-CS×1、W6-SS×2、BOLT-M6×3；传感器在所检查配置里被抑制。按 BASE、BRKT、PIN、W6-CS、W6-SS、BOLT-M6 顺序输出展开数量，另给此配置传感器数量。同显示名的两种垫圈不可合并。",
+      "fields": {
+        "qty": "整数数组",
+        "sensors": "整数"
+      }
+    },
+    {
+      "id": "T09",
+      "split": "practice",
+      "topic": "同版公差矛盾",
+      "prompt": "源轴颈 Ø29.990 mm，DXF Ø30.000 上偏差−0.005、下偏差−0.015；同版 PDF 却写 Ø30.000±0.002。给 DXF 区间、源值低于 PDF 下限的距离、能否发布、能否因此判定实体零件不合格。",
+      "fields": {
+        "dxf_interval": "mm数组",
+        "below_pdf_lower": "mm",
+        "release": "true/false",
+        "physical_reject": "true/false"
+      }
+    },
+    {
+      "id": "H03",
+      "split": "holdout",
+      "topic": "局部视图倍率诊断",
+      "prompt": "轴颈模型直径14 mm。主图1:2，读得该轴颈纸面直径7 mm；局部详图2:1，同一轴颈纸面直径27.16 mm。分别回算两个模型直径，计算详图回算值减模型值，并判定两图是否一致。",
+      "fields": {
+        "from_main": "mm",
+        "from_detail": "mm",
+        "detail_delta": "mm",
+        "agree": "true/false"
+      }
+    },
+    {
+      "id": "H04",
+      "split": "holdout",
+      "topic": "证据不足与严禁补值",
+      "prompt": "厚24 mm 的板，从顶面预钻一个圆柱段深16 mm 的盲孔。图面没有给钻尖角、钻尖高度、材料、工艺或配合等级。给圆柱底到背面的厚度；钻尖处最薄底壁能否确定；是否可在训练图自行填写6061-T6或默认孔配合。",
+      "fields": {
+        "cyl_wall": "mm",
+        "tip_wall_known": "true/false",
+        "may_fill_material_or_fit": "true/false"
+      }
+    },
+    {
+      "id": "H05",
+      "split": "holdout",
+      "topic": "合格对照与公差端点",
+      "prompt": "某合成夹块同一特征的源几何长度 17.98 mm，DXF 标称18.00、上偏差+0.04、下偏差−0.02，PDF 同一位置完全一致，所有文件和测点身份已核对。区间端点均允许。输出区间、此检查是否通过、是否可由单一特征通过推出整套制造放行。",
+      "fields": {
+        "interval": "mm数组",
+        "feature_pass": "true/false",
+        "manufacturing_release": "true/false"
+      }
+    },
+    {
+      "id": "H06",
+      "split": "holdout",
+      "topic": "孔位语义和多视图一致",
+      "prompt": "一个 76×54×18 mm 左右不对称安装板，四个贯穿孔的基本坐标给为 (14,12),(58,12),(14,38),(58,38) mm。候选顶视的最后两个孔被整体向同一边平移2 mm，其他两孔正确，候选局部剖视仍沿设计孔列给出。求正确孔群横、纵中心跨距，并回答候选是否与声明的同一参数源一致、只看整体轮廓能否通过。",
+      "fields": {
+        "x_pitch": "mm",
+        "y_pitch": "mm",
+        "same_source": "true/false",
+        "silhouette_sufficient": "true/false"
+      }
+    }
+  ]
+}

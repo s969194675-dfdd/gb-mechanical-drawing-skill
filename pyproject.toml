@@ -1,0 +1,55 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "gb-mechanical-drawing-skill"
+version = "7.8.2"
+description = "Deterministic GB/T mechanical drawing authoring, STEP 3D projection verification, and automated DXF/PDF DRC audit Agent Skill."
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.11"
+authors = [
+  { name = "s969194675-dfdd" },
+]
+keywords = [
+  "gb-t",
+  "mechanical-drawing",
+  "autocad",
+  "caxa",
+  "dxf",
+  "step",
+  "opencascade",
+  "drc",
+  "agent-skill",
+  "codex",
+  "claude-code",
+  "antigravity",
+]
+dependencies = [
+  "PyMuPDF>=1.24",
+  "shapely>=2.0",
+  "numpy>=1.26",
+  "scipy>=1.11",
+  "Pillow>=10.0",
+]
+
+[project.optional-dependencies]
+step = [
+  "cadquery-ocp-novtk>=7.9",
+]
+cad-windows = [
+  "pywin32>=306; sys_platform == 'win32'",
+]
+all = [
+  "cadquery-ocp-novtk>=7.9",
+  "pywin32>=306; sys_platform == 'win32'",
+]
+
+[project.urls]
+Homepage = "https://github.com/s969194675-dfdd/gb-mechanical-drawing-skill"
+Repository = "https://github.com/s969194675-dfdd/gb-mechanical-drawing-skill"
+Issues = "https://github.com/s969194675-dfdd/gb-mechanical-drawing-skill/issues"
+
+[tool.setuptools]
+py-modules = []

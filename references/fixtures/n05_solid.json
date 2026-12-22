@@ -1,0 +1,92 @@
+{
+  "kind": "difference",
+  "left": {
+    "kind": "difference",
+    "left": {
+      "kind": "difference",
+      "left": {
+        "kind": "difference",
+        "left": {
+          "kind": "difference",
+          "left": {
+            "kind": "box",
+            "lo": [
+              0,
+              -32,
+              0
+            ],
+            "hi": [
+              108,
+              32,
+              48
+            ]
+          },
+          "right": {
+            "kind": "cylinder",
+            "a": [
+              2,
+              0,
+              -24
+            ],
+            "b": [
+              74,
+              0,
+              72
+            ],
+            "radius": 10
+          }
+        },
+        "right": {
+          "kind": "cylinder",
+          "a": [
+            38,
+            -42,
+            24
+          ],
+          "b": [
+            38,
+            42,
+            24
+          ],
+          "radius": 6
+        }
+      },
+      "right": {
+        "kind": "cylinder",
+        "a": [
+          85,
+          9,
+          -12
+        ],
+        "b": [
+          85,
+          9,
+          60
+        ],
+        "radius": 8
+      }
+    },
+    "right": {
+      "kind": "box",
+      "lo": [
+        96,
+        -24,
+        -6
+      ],
+      "hi": [
+        116,
+        -8,
+        54
+      ]
+    }
+  },
+  "right": {
+    "kind": "sphere",
+    "center": [
+      71,
+      -15,
+      48
+    ],
+    "radius": 6
+  }
+}

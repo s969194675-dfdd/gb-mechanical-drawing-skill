@@ -1,0 +1,12 @@
+# Core offline audit, geometry, DXF/PDF cross-check, and regression dependencies
+PyMuPDF>=1.24
+shapely>=2.0
+numpy>=1.26
+scipy>=1.11
+Pillow>=10.0
+
+# Optional: STEP B-Rep projection, feature extraction, and helical-thread checks
+# cadquery-ocp-novtk>=7.9
+
+# Optional: Windows AutoCAD / CAXA COM automation
+# pywin32>=306; sys_platform == "win32"

@@ -1,0 +1,42 @@
+{
+  "schema": 1,
+  "release": "Example Critical-Dimension Cross-Check",
+  "requirements_source": "Replace with approved engineering specification or drawing tolerance callout",
+  "checks": [
+    {
+      "id": "GB-P01/EAR-GAP",
+      "drawing_no": "GB-P01",
+      "view": "A-A (1:2)",
+      "feature": "Gap between inner faces",
+      "source": {
+        "evidence": "evidence/P01_geometry.json",
+        "evidence_sha256": "<64-char-sha256>",
+        "part": "evidence/P01_model.step",
+        "part_sha256": "<64-char-sha256>",
+        "kind": "parallel_planes_z_gap",
+        "body": 0,
+        "faces": [8, 18]
+      },
+      "dxf": {
+        "path": "drawings/GB-P01_SampleBracket_A3.dxf",
+        "sha256": "<64-char-sha256>",
+        "handle": "671",
+        "extension_points_mm": [227.5, 151.75, 240.5, 151.75],
+        "angle_deg": 0,
+        "model_per_paper": 2,
+        "nominal_mm": 26,
+        "upper_mm": 0.1,
+        "lower_mm": 0,
+        "kind": "linear_gap"
+      },
+      "pdf": {
+        "path": "drawings/GB-P01_SampleBracket_A3.pdf",
+        "sha256": "<64-char-sha256>",
+        "bbox_rotated_pt": [660.0, 410.0, 690.0, 430.0],
+        "shx_compact": "26+0.10",
+        "rotation_deg": 0,
+        "page_size_pt": [842, 595]
+      }
+    }
+  ]
+}

@@ -1,0 +1,27 @@
+{
+  "schema": 1,
+  "description": "Anonymized assembly visibility target mapping for assembly_visibility.py",
+  "targets": [
+    {
+      "item": 1,
+      "view": "FRONT",
+      "allowed_part_stems": ["BASE_PLATE"],
+      "allowed_group": "SubAsm_Frame",
+      "original_xy_mm": [110.0, 180.0],
+      "proposal_xy_mm": [112.0, 182.0]
+    },
+    {
+      "item": 2,
+      "view": "FRONT",
+      "allowed_part_stems": ["CLAMP_BAR"],
+      "original_xy_mm": [165.0, 180.0],
+      "proposal_xy_mm": [167.0, 178.0]
+    },
+    {
+      "item": 3,
+      "view": "TOP",
+      "allowed_part_stems": ["HEX_BOLT_M8x25"],
+      "original_xy_mm": [125.0, 95.0]
+    }
+  ]
+}
