@@ -18,31 +18,35 @@ Key capabilities:
 
 ---
 
-## 中文详述
+## 中文说明
 
-**`gb-mechanical-drawing-skill`** 是一个面向 **GB/T 机械制图** 的开源 Agent Skill 与确定性 Python 工具链，覆盖 **渐进式知识路由（`SKILL.md`）+ 确定性国标出图引擎 + STEP 三维投影/剖切校验 + CAXA 字体桥接 + 全离线回归测试体系**。
+**`gb-mechanical-drawing-skill`** 是一套面向 **GB/T 机械制图** 的开源 Agent Skill 与 Python 工具集，用来解决工程图自动化绘制、三维模型与二维图纸一致性核对，以及成图批量复查问题。整体包含 **按需加载的制图规范库（`SKILL.md`）、国标绘图与审图脚本、STEP 三维投影校验、CAXA 字体互通工具**，以及一套可完全离线运行的回归测试。
 
-### 核心卖点
+### 主要特性
 
-1. **渐进式 `SKILL.md` 路由**：按任务分流读取 `references/` 中对应的专项规范（出图原语、装配明细、53 条高频踩坑、阶梯剖/局部剖/螺旋内螺纹、发布门禁等），节省上下文并降低规则冲突。
-2. **确定性国标出图与审图引擎**：
-   - `gb_cad_engine.py`（AutoCAD COM）：严格 2∶1 线宽分层（`0.50 / 0.25 mm`）、`GB_FS` 长仿宋（SHX 配对 / TTF 回退）、长度感知虚实线型比例、第一角投影辅助、矢量沉孔/锪平/深度符号、联合尺寸与引线避让。
-   - `audit_gb_drawing.py` & `release_gate.py`：支持 `--strict --caxa-compat` 单图/批量审计、PDF OCG 分层矢量“线压字/压字母”检测、SHA-256 指纹锁、圆阵列/通孔投影/总装序号链探针、关键尺寸图模交叉校验。
-3. **STEP 3D 投影与特征校验**：基于 Open CASCADE（`cadquery-ocp`）执行 HLR 可见边/隐藏边覆盖比对、单实体特征分流、阶梯轴/键槽/螺纹设计单核验、多平面阶梯剖与局部剖重建、真实螺旋内螺纹射线实测、以及装配三角网格遮挡回放。
-4. **CAXA 字体桥接（Windows）**：`caxa_bridge.py` 提供 AutoCAD ↔ CAXA CAD 字体状态检查与受控打开/同步，所有本机安装路径均已参数化（支持 `CAXA_EXE` / `AUTOCAD_FONT_DIR` 或命令行参数）。
-5. **100% 自包含离线回归测试**：内建合成 DXF/PDF/DWG 夹具生成器 `_synthetic_fixtures.py`，不依赖任何外部图纸或私有工程文件；`--no-ocp` 离线通过 **11/11 组（178 项）**，启用 OCP 通过 **15/15 组（299 项）**。
+1. **按需加载的 `SKILL.md` 规范体系**
+   根据当前任务类型分流读取 `references/` 中的专项文档（零件图画法、装配图与明细栏、53 条常见画错记录、阶梯剖/局部剖/螺旋内螺纹、批量交付复核等），既减少上下文占用，也避免不同场景下的规则互相干扰。
+2. **国标绘图与二维自动审图**
+   - `gb_cad_engine.py`（基于 AutoCAD COM）：严格按 2∶1 线宽分层（粗线 `0.50 mm` / 细线 `0.25 mm`），统一 `GB_FS` 长仿宋样式（优先 `gbenor`/`gbcbig` SHX 组合，同时支持仿宋 TTF 兼容模式）；能根据线段长度自动调整虚线和点画线的线型比例，避免短边虚线缩成实线；内置第一角投影辅助、矢量沉孔/锪平/深度符号，以及尺寸与指引线的自动避让排布。
+   - `audit_gb_drawing.py` 与 `release_gate.py`：支持 `--strict --caxa-compat` 单图及批量复核，可基于分层矢量 PDF 检查“线条压字/压字母”，并通过 SHA-256 核对图纸版本一致性，同时覆盖孔阵、通孔跨视图投影、总装序号与明细栏对应关系，以及关键尺寸的图模交叉复核。
+3. **STEP 三维投影与特征核对**
+   基于 Open CASCADE（`cadquery-ocp`），实现三维消隐投影（HLR）与二维轮廓的一致性比对、单零件特征自动分类、阶梯轴/键槽/螺纹设计单核验、多平面阶梯剖与局部剖重建、真实螺旋内螺纹射线检测，以及基于三维三角网格的装配序号遮挡核查。
+4. **CAXA 字体互通与调用（Windows）**
+   `caxa_bridge.py` 用于检查 AutoCAD 与 CAXA CAD 的国标字体配置、按需同步字体并安全调用 CAXA 打开图纸。所有本机软件路径均已改为环境变量或命令行参数（支持 `CAXA_EXE` / `AUTOCAD_FONT_DIR`），不含写死路径。
+5. **不依赖外部文件的全离线回归测试**
+   内置合成样例生成器 `_synthetic_fixtures.py`，可现场生成 DXF/PDF/DWG 测试样本，不依赖任何私有项目或外部 CAD 文件。离线模式下 `--no-ocp` 通过 **11/11 组（178 项测试）**，安装 OCP 后通过 **15/15 组（299 项测试）**。
 
 ---
 
-## 分层架构图
+## 整体架构
 
 ```mermaid
 flowchart TD
-    A["SKILL.md (渐进式任务路由)"] --> B["references/ (19 份专项规范 + 9 份合成夹具)"]
-    A --> C["Layer 1: 通用底座与图面审计 (离线, 无 OCP)"]
-    A --> D["Layer 2: 3D 解析 / 排布 / 训练 (离线, 无 OCP)"]
-    A --> E["Layer 3: STEP / HLR / 螺旋实测 (需 OCP)"]
-    A --> F["Layer 4: 原生出图与 CAXA 桥接 (需 Windows + AutoCAD)"]
+    A["SKILL.md（任务分流入口）"] --> B["references/（19 份专项规范 + 9 份测试样例）"]
+    A --> C["第一层：公共工具与二维审图（离线，无需 OCP）"]
+    A --> D["第二层：解析几何 / 自动避让 / 题库训练（离线，无需 OCP）"]
+    A --> E["第三层：STEP 投影 / 特征提取 / 螺旋实测（需 OCP）"]
+    A --> F["第四层：AutoCAD 绘图与 CAXA 互通（需 Windows + AutoCAD）"]
 
     C --> C1["audit_gb_drawing.py / release_gate.py / sheet_scan.py"]
     C --> C2["critical_dimensions.py / hole_projection.py / leader_check.py / pattern_projection.py"]
@@ -56,87 +60,87 @@ flowchart TD
 
 ---
 
-## 核心模块索引表
+## 核心模块一览
 
-> 本仓库采用**扁平 `scripts/` 目录**（共 103 个脚本），确保 `SKILL.md` 命令引用与同级 Python 模块导入链零风险兼容。
+> 本仓库保留平铺的 `scripts/` 目录结构（共 103 个脚本），确保 `SKILL.md` 中的调用命令与模块间的直接导入稳定兼容。
 
-| 分类 | 核心脚本 | 功能说明 | 依赖等级 |
+| 模块分组 | 主要脚本 | 作用说明 | 运行依赖 |
 |---|---|---|---|
-| **底座与配置** | `_common.py`, `_synthetic_fixtures.py` | JSON/SHA256 工具、可配置图号前缀 `GB_DRAWING_PREFIX`、合成夹具生成器 | 核心 |
-| **二维审计与门禁** | `audit_gb_drawing.py`, `release_gate.py`, `sheet_scan.py`, `collision_index.py`, `render_inspection.py` | DXF/PDF 双层国标审计、批量 SHA-256 门禁、全图冲突识别、放大渲染图生成 | 核心 |
-| **特征与尺寸探针** | `critical_dimensions.py`, `hole_projection.py`, `pattern_projection.py`, `leader_check.py`, `direct_diameter.py`, `axial_sections.py`, `recognize_bores.py`, `revolved_edges.py`, `dimension_network.py` | 关键尺寸交叉校验、通孔跨视图虚线、圆阵列、总装序号链、直接标径双箭头、尺寸链完整性 | 核心 |
-| **排布与解析几何** | `dimension_layout.py`, `sheet_layout.py`, `sheet_solver.py`, `auto_routes.py`, `solid_intervals.py`, `solid_probe.py`, `solid_views.py`, `section_paths.py`, `projection_choice.py`, `view_rank.py` | 线性尺寸/引线联合避让求解、CSG 解析求交、选视图与阶梯剖决策、断面环重建 | 核心 |
-| **装配可见性** | `mesh_visibility.py`, `assembly_visibility.py`, `visible_contacts.py`, `assembly_locator.py` | 三角网格射线遮挡回放、引线落点候选搜索、HTML 实例定位器 | 核心 / OCP |
-| **STEP 与三维检验** | `step_atlas.py`, `step_views.py`, `visible_edges.py`, `edge_coverage.py`, `feature_inventory.py`, `bore_probe.py`, `bore_stack.py`, `axis_profile.py`, `curved_cut.py`, `product_tree.py`, `instance_bom.py`, `interface_probe.py`, `standard_forms.py`, `thread_evidence.py`, `offset_plate.py`, `offset_review.py`, `helical_sample.py`, `helical_review.py`, `overview_fit.py`, `large_layout.py` | STEP 三视图图集、HLR 投影与轮廓覆盖比对、混合孔/轴/小装配特征提取、阶梯剖与局部剖、螺旋内螺纹实测、大装配概览 | OCP |
-| **原生出图与桥接** | `gb_cad_engine.py`, `cad_session.py`, `caxa_bridge.py`, `cad_section.py`, `production_native.py`, `solid_native.py`, `feature_native.py`, `panel_native.py`, `native_section_lab.py` | AutoCAD COM 国标绘图引擎、独占隐藏会话管理、CAXA 字体与文件桥接、原生 SectionSolid 采集 | Windows + pywin32 |
-| **训练与盲测** | `drawing_training.py`, `blind_review.py`, `blank_sheet.py`, `score_exercise.py`, `paired_views.py`, `plan_score.py`, `plan_guard.py`, `plan_trial.py` | 合成题库、冲突盲测评分器、孔板跨视图练习与规划纠错 | 核心 |
-| **回归测试入口** | `run_regressions.py` + `regression_*.py`（15 组） | 覆盖扫描、门禁、特征、投影、剖切、实体、排布、练习、选视图、STEP、螺旋螺纹、会话模拟等 | 核心 / OCP |
+| **公共模块与测试生成** | `_common.py`, `_synthetic_fixtures.py` | JSON/SHA-256 读写、可配置图号前缀 `GB_DRAWING_PREFIX`、合成测试图纸生成 | 基础依赖 |
+| **二维审图与交付检查** | `audit_gb_drawing.py`, `release_gate.py`, `sheet_scan.py`, `collision_index.py`, `render_inspection.py` | DXF/PDF 双层国标审图、批量版本指纹复核、全图碰撞扫描、局部放大图渲染 | 基础依赖 |
+| **特征与尺寸专项核对** | `critical_dimensions.py`, `hole_projection.py`, `pattern_projection.py`, `leader_check.py`, `direct_diameter.py`, `axial_sections.py`, `recognize_bores.py`, `revolved_edges.py`, `dimension_network.py` | 关键尺寸图模比对、通孔跨视图虚线、孔阵投影、总装序号链、过圆心双箭头标径、尺寸链完整性检查 | 基础依赖 |
+| **标注避让与解析几何** | `dimension_layout.py`, `sheet_layout.py`, `sheet_solver.py`, `auto_routes.py`, `solid_intervals.py`, `solid_probe.py`, `solid_views.py`, `section_paths.py`, `projection_choice.py`, `view_rank.py` | 线性尺寸与指引线联合避让、CSG 解析求交、选视图与阶梯剖方案决策、断面轮廓重建 | 基础依赖 |
+| **装配遮挡核查** | `mesh_visibility.py`, `assembly_visibility.py`, `visible_contacts.py`, `assembly_locator.py` | 三角网格射线遮挡校验、指引线落点候选搜索、HTML 装配实例定位页 | 基础依赖 / OCP |
+| **STEP 与三维检验** | `step_atlas.py`, `step_views.py`, `visible_edges.py`, `edge_coverage.py`, `feature_inventory.py`, `bore_probe.py`, `bore_stack.py`, `axis_profile.py`, `curved_cut.py`, `product_tree.py`, `instance_bom.py`, `interface_probe.py`, `standard_forms.py`, `thread_evidence.py`, `offset_plate.py`, `offset_review.py`, `helical_sample.py`, `helical_review.py`, `overview_fit.py`, `large_layout.py` | STEP 三视图图集生成、消隐轮廓覆盖比对、轴/孔/小装配特征提取、阶梯剖与局部剖校验、真实螺旋内螺纹检测、大装配概览 | OCP |
+| **原生绘图与 CAXA 互通** | `gb_cad_engine.py`, `cad_session.py`, `caxa_bridge.py`, `cad_section.py`, `production_native.py`, `solid_native.py`, `feature_native.py`, `panel_native.py`, `native_section_lab.py` | AutoCAD COM 绘图引擎、独占隐藏会话管理、CAXA 字体同步与打开、原生 `SectionSolid` 断面采集 | Windows + pywin32 |
+| **题库训练与评测** | `drawing_training.py`, `blind_review.py`, `blank_sheet.py`, `score_exercise.py`, `paired_views.py`, `plan_score.py`, `plan_guard.py`, `plan_trial.py` | 合成制图题库、冲突判断盲测评分、孔板跨视图练习与规划纠错 | 基础依赖 |
+| **回归测试** | `run_regressions.py` + `regression_*.py`（15 组） | 覆盖审图、发布复核、特征投影、剖切、排布、选视图、STEP、螺旋螺纹、CAD 会话异常模拟等 | 基础依赖 / OCP |
 
 ---
 
-## 环境安装与环境变量
+## 安装与配置
 
 ### 1. 安装依赖
 
-最低 Python 版本：**Python 3.11+**（OCP 验证环境为 Python 3.12）。
+最低要求 **Python 3.11+**（三维 OCP 相关测试已在 Python 3.12 环境验证）。
 
 ```powershell
-# 轻量离线模式（审计 / 排布 / 解析几何 / 11 组回归）
+# 基础安装（二维审图 / 自动避让 / 解析几何 / 11 组离线回归）
 pip install -r requirements.txt
 
-# 启用 STEP 三维投影与螺旋螺纹校验（全部 15 组回归）
+# 可选：启用 STEP 三维投影与螺旋内螺纹校验（全部 15 组回归）
 pip install "cadquery-ocp-novtk>=7.9"
 
-# Windows 原生 AutoCAD / CAXA COM 自动化（可选）
+# 可选：Windows 下驱动本机 AutoCAD / CAXA（COM 接口）
 pip install "pywin32>=306"
 ```
 
-### 2. 支持的环境变量（均为可选）
+### 2. 可选环境变量
 
-| 环境变量 | 默认值 | 用途 |
+| 环境变量 | 默认值 | 说明 |
 |---|---|---|
-| `GB_DRAWING_PREFIX` | `GB` | 图号前缀（如设为 `ACME` 则生成 `ACME-N10`） |
-| `GB_PYTHON` | `python` | 指定运行回归与工具的 Python 解释器路径 |
-| `GB_OCP_DIR` | 空 | 隔离安装的 OCP 目录（运行时注入 `PYTHONPATH`） |
-| `CAXA_EXE` | 自动探测 | 指定 CAXA CAD 可执行文件路径（也可用 `--caxa-exe`） |
-| `AUTOCAD_FONT_DIR` | 自动探测 | 指定 AutoCAD `Fonts` 目录（也可用 `--autocad-fonts`） |
+| `GB_DRAWING_PREFIX` | `GB` | 默认图号前缀（例如设为 `ACME` 时生成 `ACME-N10`） |
+| `GB_PYTHON` | `python` | 指定运行脚本与回归测试的 Python 解释器路径 |
+| `GB_OCP_DIR` | 空 | 独立存放 OCP 包的目录（运行时自动加入 `PYTHONPATH`） |
+| `CAXA_EXE` | 自动查找 | 指定 CAXA CAD 主程序路径（也可通过 `--caxa-exe` 传入） |
+| `AUTOCAD_FONT_DIR` | 自动查找 | 指定 AutoCAD `Fonts` 目录（也可通过 `--autocad-fonts` 传入） |
 
 ---
 
-## Agent 接入指南
+## 接入各类 Coding Agent
 
-将本仓库克隆或复制到对应工具的 Skill 目录即可自动识别 `SKILL.md`：
+将本仓库克隆或复制到对应工具的 Skills 目录，即可自动识别 `SKILL.md`：
 
-- **Codex CLI**：放入 `~/.codex/skills/gb-mechanical-drawing` 或项目 `.codex/skills/gb-mechanical-drawing`
-- **Claude Code**：放入 `~/.claude/skills/gb-mechanical-drawing` 或项目 `.claude/skills/gb-mechanical-drawing`
-- **Antigravity**：放入 `~/.gemini/antigravity/skills/gb-mechanical-drawing` 或项目 `.agents/skills/gb-mechanical-drawing`
+- **Codex CLI**：放到 `~/.codex/skills/gb-mechanical-drawing` 或项目目录 `.codex/skills/gb-mechanical-drawing`
+- **Claude Code**：放到 `~/.claude/skills/gb-mechanical-drawing` 或项目目录 `.claude/skills/gb-mechanical-drawing`
+- **Antigravity**：放到 `~/.gemini/antigravity/skills/gb-mechanical-drawing` 或项目目录 `.agents/skills/gb-mechanical-drawing`
 
 ---
 
-## 快速上手示例
+## 常用命令示例
 
 ```powershell
-# 1. 运行全离线核心回归（11/11 组，178 项测试，无需 OCP / CAD）
+# 1. 运行离线核心回归（11/11 组，178 项测试，无需 OCP 和 CAD）
 python -B scripts/run_regressions.py --no-ocp
 
-# 2. 若已安装 cadquery-ocp，运行完整回归（15/15 组，299 项测试）
+# 2. 已安装 cadquery-ocp 时，运行完整回归（15/15 组，299 项测试）
 python -B scripts/run_regressions.py --all
 
-# 3. 运行合成题库自检与矢量样图生成
+# 3. 运行合成题库自检并生成矢量样图
 python -B scripts/drawing_training.py selftest
 python -B scripts/drawing_training.py --batch section selftest
 python -B scripts/drawing_training.py specimens
 
-# 4. 单张 DXF + 同名分层 PDF 严格审计（只读，不写目录）
+# 4. 单张 DXF 与同名分层 PDF 严格审图（只读模式，不写文件）
 python -B scripts/audit_gb_drawing.py path/to/drawing.dxf --strict --caxa-compat --no-write
 
-# 5. 批量发布门禁检查（参考 examples/release_manifest.example.json）
+# 5. 按清单批量做出图前复核（格式参见 examples/release_manifest.example.json）
 python -B scripts/release_gate.py path/to/drawings examples/release_manifest.example.json --summary --caxa-compat
 
-# 6. 全图几何冲突扫描
+# 6. 全图文字与线条冲突扫描
 python -B scripts/sheet_scan.py path/to/drawings --summary
 
-# 7. 查看 CAXA 字体与安装状态（Windows）
+# 7. 检查本机 CAXA 安装与国标字体状态（Windows）
 python -B scripts/caxa_bridge.py status
 ```
 
@@ -146,29 +150,29 @@ python -B scripts/caxa_bridge.py status
 
 ```text
 gb-mechanical-drawing-skill/
-├── SKILL.md                 # 渐进式 Skill 入口与任务路由
-├── README.md                # 中英双语说明文档
+├── SKILL.md                 # Skill 入口与任务分流指引
+├── README.md                # 中英双语项目说明
 ├── LICENSE                  # MIT 开源协议
-├── pyproject.toml           # PEP 621 包与可选依赖元数据
-├── requirements.txt         # 核心与可选依赖清单
+├── pyproject.toml           # Python 项目与可选依赖声明
+├── requirements.txt         # 依赖清单
 ├── .gitignore
-├── examples/                # 脱敏示例清单（release / critical_dimensions / assembly_visibility）
-├── references/              # 19 份专项规范与经验库 + fixtures/（9 份合成测试夹具）
-└── scripts/                 # 103 个确定性 Python 模块与 15 组离线回归测试
+├── examples/                # 通用示例清单（批量复核 / 关键尺寸 / 装配可见性）
+├── references/              # 19 份专项规范与经验文档 + fixtures/（9 份合成测试样例）
+└── scripts/                 # 103 个 Python 工具脚本与 15 组离线回归测试
 ```
 
 ---
 
-## 致谢与参考
+## 致谢与合规说明
 
-- 规则结构（规则 ID、适用条件、阈值来源、测量与缺证状态分离）参考了开源项目 [beiming183-cloud/AutoCAD-skills](https://github.com/beiming183-cloud/AutoCAD-skills) 中的 `mechanical-drafting-gbt` DRC 审阅方法。
-- 涉及 GB/T 标准编号均仅作为公开标准检索入口与规则检查要点，**本仓库不包含任何受版权保护的国家标准全文 PDF 或逐字摘录**；正式工程交付请以对应合同指定版本的官方正版标准为准。
+- 审图规则的组织方式（将规则编号、适用条件、阈值来源、实测结果与缺证状态分开记录）参考了开源项目 [beiming183-cloud/AutoCAD-skills](https://github.com/beiming183-cloud/AutoCAD-skills) 中的 `mechanical-drafting-gbt` 审阅实践。
+- 文档中列出的 GB/T 标准编号仅用于规则检索和要点提示，**本仓库不包含任何受版权保护的国家标准全文 PDF 或逐字摘录**；正式工程出图请以合同约定的官方正版标准为准。
 
-## 工程辅助与人工复核免责声明
+## 免责声明与人工复核要求
 
-1. 本项目所有脚本与规范均为**工程辅助检查与自动化试排工具**，不是经认证的计量、检测或合规签发系统。
-2. 状态码 `PASS_2D_PREFLIGHT`、`PARTIAL_2D_ONLY`、`PASS_SCOPED`、`CHECKED_SAMPLES` 等仅表示**已实现的有限规则与采样阈值通过**，不代表全图无误、图模完全一致、满足制造公差或可直接投产。
-3. 正式出图与制造交付前，必须由具备资质的工程人员独立完成：设计依据与标准版本核对、原生 CAD 重开验证、关键尺寸与公差配合审查、实尺打印目检及工艺/质检签批。
+1. 本仓库中的所有脚本与规范均为**制图辅助与自动检查工具**，并非经过认证的计量检测或合规签审软件。
+2. 输出结果中的 `PASS_2D_PREFLIGHT`、`PARTIAL_2D_ONLY`、`PASS_SCOPED`、`CHECKED_SAMPLES` 等状态，仅说明**已编写的有限规则和采样条件检查通过**，不代表整张图纸零缺陷、图模完全一致、满足制造公差或可直接投产。
+3. 正式发图与加工交付前，仍须由专业工程人员独立完成：设计依据与标准版本核对、原生 CAD 重开检查、关键尺寸与配合公差复算、实尺打印目检以及工艺与质检会签。
 
 ## License
 
