@@ -191,6 +191,14 @@ gb-mechanical-drawing-skill/
 
 ---
 
+## 后续优化方向
+
+- **一键跨平台安装脚本**：参考 `AutoCAD-skills` 的安装体验，提供带 `--dry-run` 的安装脚本（支持一键部署到 Codex、Claude Code、Antigravity 的用户级或项目级 Skills 目录，避免误覆盖已有配置）。
+- **GitHub Actions 持续集成**：新增自动化工作流，在每次 push / PR 时自动运行 `run_regressions.py --no-ocp`（180 项离线回归）、Markdown 断链检查与脚本引用完整性校验。
+- **非 Windows 数学辅助延迟导入**：将 `gb_cad_engine.py` 顶部的 `pywin32` / COM 依赖改为按需延迟导入，便于在 macOS / Linux 下直接复用其中的解析几何与文字清洗函数。
+
+---
+
 ## 致谢与合规说明
 
 - 审图规则的组织方式（将规则编号、适用条件、阈值来源、实测结果与缺证状态分开记录）参考了开源项目 [beiming183-cloud/AutoCAD-skills](https://github.com/beiming183-cloud/AutoCAD-skills) 中的 `mechanical-drafting-gbt` 审阅实践。
