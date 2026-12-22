@@ -21,7 +21,7 @@ class ReleaseRegression(unittest.TestCase):
         else:
             cls._tmp = tempfile.TemporaryDirectory()
             cls.addClassCleanup(cls._tmp.cleanup)
-            cls.pkg = build_release_package(Path(cls._tmp.name))
+            cls.pkg = build_release_package(Path(cls._tmp.name).resolve())
             cls.directory = cls.pkg["drawings"]
             cls.spec = cls.pkg["manifest"]
         cls.rows = gate.check_spec(cls.spec)
@@ -245,7 +245,7 @@ class ReleaseRegression(unittest.TestCase):
         changed = copy.deepcopy(spec)
         a = changed["checks"][0]
         a["dxf"]["lower_mm"] = -0.60
-        dxf = root / a["dxf"]["path"]
+        dxf = (root / a["dxf"]["path"]).resolve()
         table, entities = gate.audit.parse_dxf(dxf)
         ent = next(e for e in entities if e["kind"] == "DIMENSION" and
                    gate.audit.get_tag(e["tags"], 5) == "671")
@@ -253,7 +253,7 @@ class ReleaseRegression(unittest.TestCase):
                        for k, v in ent["tags"]]
         real_parse = gate.audit.parse_dxf
         with patch.object(gate.audit, "parse_dxf",
-                          side_effect=lambda p: (table, entities) if p == dxf else real_parse(p)):
+                          side_effect=lambda p: (table, entities) if Path(p).resolve() == dxf else real_parse(p)):
             result = critical.review(root, changed, pinned_locators=pins)
         self.assertEqual(result["checks"][0]["status"], "NOT_EVALUATED")
         self.assertIn("differs from DXF", result["checks"][0]["reason"])
