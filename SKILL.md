@@ -36,31 +36,58 @@ description: >-
 
 ## 按任务取证
 
-在项目根目录用 Python 3.11+。DXF 与 PDF 审查用 PyMuPDF，几何和采样依赖 Shapely 2、Pillow、NumPy。`sheet_scan.py` 的 B 样条和 `solid_probe.py` 需要 SciPy（`scipy`）。STEP 用 OCP（`cadquery-ocp`，本机验证为 Python 3.12 和 `cadquery-ocp-novtk 7.9.3.1.1`）。AutoCAD COM 另需 Windows、pywin32 和空闲的 AutoCAD。
+在待审图纸目录或仓库目录中运行均可，但须将 **`$s`（PowerShell）或 `SKILL_DIR`（bash）指向本 Skill 根目录**（包含本 `SKILL.md` 的目录，例如 `~/.codex/skills/gb-mechanical-drawing`、`~/.claude/skills/gb-mechanical-drawing`、`~/.gemini/antigravity/skills/gb-mechanical-drawing` 或 `.agents/skills/gb-mechanical-drawing`），**不要**设为待审图纸目录。需要 Python 3.11+；DXF 与 PDF 审查用 PyMuPDF，几何和采样依赖 Shapely 2、Pillow、NumPy；`sheet_scan.py` 的 B 样条和 `solid_probe.py` 需要 SciPy（`scipy`）；STEP 用 OCP（`cadquery-ocp`，本机验证为 Python 3.12 和 `cadquery-ocp-novtk 7.9.3.1.1`）；AutoCAD COM 另需 Windows、pywin32 和空闲的 AutoCAD。
 
 ```powershell
-# 使用本机选定的解释器。隔离安装时将 GB_OCP_DIR 指向包含 OCP 的目录
+# $s 指向本 Skill 根目录（而非待审图纸目录）；隔离安装 OCP 时设置 GB_OCP_DIR
+$s = if ($env:GB_SKILL_DIR) { $env:GB_SKILL_DIR } else { '<path-to-this-skill>' }
 $py = if ($env:GB_PYTHON) { $env:GB_PYTHON } else { 'python' }
 if ($env:GB_OCP_DIR) { $env:PYTHONPATH = $env:GB_OCP_DIR }
-$tests = 'scripts/run_regressions.py'
-& $py -B $tests --all
-# --no-ocp 跳过 step、step-feature、production、advanced 四组
+
+# 离线自检回归（--no-ocp 跳过 step、step-feature、production、advanced 四组）
+& $py -B "$s/scripts/run_regressions.py" --all
 # --only session 模拟 CAD 故障，--only blocks 测试 DXF 节识别，均可离线执行
 # --only part-features 复核通孔与特征，--only step-feature 复核 STEP 几何
+
+# 单张 DXF 与同名分层 PDF 严格审图（只读，不写目录）
+& $py -B "$s/scripts/audit_gb_drawing.py" $dxf --strict --caxa-compat --no-write
+# 有清单时只查改动图号（使用完整 drawing_no），仍按清单核对该张三种文件
+& $py -B "$s/scripts/release_gate.py" $dir $manifest --sheet $drawingNo --summary --caxa-compat
+# 交付前去掉 --sheet，对整个批次重查
+& $py -B "$s/scripts/release_gate.py" $dir $manifest --summary --caxa-compat
 ```
 
+```bash
+# macOS / Linux / Git Bash（SKILL_DIR 指向本 Skill 根目录，离线审图与 STEP 校验均跨平台支持）
+SKILL_DIR="${GB_SKILL_DIR:-<path-to-this-skill>}"
+PY="${GB_PYTHON:-python3}"
+[ -n "${GB_OCP_DIR:-}" ] && export PYTHONPATH="$GB_OCP_DIR"
 
-```powershell
-$s = "."
-# 单张 DXF 与同名打印 PDF。用实际路径替换变量
-python -B "$s/scripts/audit_gb_drawing.py" $dxf --strict --caxa-compat --no-write
-# 有清单时只查改动图号（使用完整 drawing_no），仍按清单核对该张三种文件
-python -B "$s/scripts/release_gate.py" $dir $manifest --sheet $drawingNo --summary --caxa-compat
-# 交付前去掉 --sheet，对整个批次重查
-python -B "$s/scripts/release_gate.py" $dir $manifest --summary --caxa-compat
+"$PY" -B "$SKILL_DIR/scripts/run_regressions.py" --no-ocp
+"$PY" -B "$SKILL_DIR/scripts/audit_gb_drawing.py" "$DXF" --strict --caxa-compat --no-write
+"$PY" -B "$SKILL_DIR/scripts/release_gate.py" "$DIR" "$MANIFEST" --summary --caxa-compat
+"$PY" -B "$SKILL_DIR/scripts/sheet_scan.py" "$DIR" --summary
 ```
 
 1. 单张成功仅为 PARTIAL_2D_ONLY。整批 PASS_2D_PREFLIGHT 也只覆盖已实现的二维规则。另跑 `sheet_scan.py` 检查图面冲突。先看 findings、未测投影、未验证指纹和各专项的覆盖数（空对象表示未查该类），定位异常再查完整 JSON。严禁为通过检查重算并覆盖审批指纹。
 2. 新出或改动的图均用 [渲染工具](scripts/render_inspection.py) 查看整页和关键放大区。逐项复核标注、表格、线型和引线落点。缩略图、元数据或程序返回成功都不能代替实际目检。
 3. 交付时独立重开原生图，核查引用、文件身份与可编辑性。另查关键图模尺寸、总装序号落点和参数来源。总装可见性复核可按场景 JSON 运行 `assembly_visibility.py <scene.json> --summary`，单列争议项。CAXA 字体预检、实机打开、实尺打印和制造验收分别说明。残余问题、证据路径和未覆盖范围一并报告。
+
+## 高频入口速查表
+
+以下命令均以 `$s` 指向本 Skill 根目录（bash 下用 `$SKILL_DIR`）：
+
+| 常见任务 | 入口脚本与常用参数 | 依赖 |
+|---|---|---|
+| 单张 DXF/PDF 严格审图 | `$s/scripts/audit_gb_drawing.py <dxf> --strict --caxa-compat --no-write` | 基础 |
+| 批量发布门禁复核 | `$s/scripts/release_gate.py <dir> <manifest.json> --summary --caxa-compat`（单图加 `--sheet <drawing_no>`） | 基础 |
+| 全图文字压线与碰撞扫描 | `$s/scripts/sheet_scan.py <dxf_or_dir> --summary`（审图页加 `--html <new.html>`） | 基础 |
+| 整页与局部放大渲染（目检） | `$s/scripts/render_inspection.py <pdf> --out-dir <dir> --proj-guides` | 基础 |
+| 关键尺寸图模交叉校验 | `$s/scripts/critical_dimensions.py <root> <spec.json>` | 基础 |
+| 完整圆直接标径双箭头核对 | `$s/scripts/direct_diameter.py <dxf> '[[cx,cy,d]]' --scale <k>` | 基础 |
+| STEP 三视图速览 / 特征分流 | `$s/scripts/step_atlas.py <step_dir> <out.pdf>` / `$s/scripts/feature_inventory.py <part.step>` | OCP |
+| 三维可见边与二维轮廓比对 | `$s/scripts/visible_edges.py <step> <dxf> --view <dir> --offset <x> <y> --scale <k>` | OCP |
+| 阶梯剖 / 局部剖 / 螺旋内螺纹复核 | `$s/scripts/offset_review.py <step> --dxf <dxf>` / `$s/scripts/stage_review.py <job.json>` | OCP |
+| CAXA 字体状态检查与打开 | `$s/scripts/caxa_bridge.py status` / `$s/scripts/caxa_bridge.py open <dwg>` | Windows |
+| 全离线回归测试 | `$s/scripts/run_regressions.py --no-ocp`（启用 OCP 用 `--all`） | 基础 / OCP |
 

@@ -68,7 +68,8 @@
 9. **Mandatory Triple-Layer Self-Audit (Run After EVERY Drawing Generation)**
    - **Layer 1 (DXF + Topology + PDF Vector + CAXA-Compat Audit)**:
      ```powershell
-     python scripts/audit_gb_drawing.py <dxf_or_dir> [--paper auto|A4|A4V|A3|A2|A1|A0] [--mode auto|part|assembly] [--caxa-compat] --no-write --strict
+     # $s 指向本 Skill 根目录（见 SKILL.md）
+     python -B "$s/scripts/audit_gb_drawing.py" <dxf_or_dir> [--paper auto|A4|A4V|A3|A2|A1|A0] [--mode auto|part|assembly] [--caxa-compat] --no-write --strict
      ```
      批量验收使用 --strict，核对输入数量与出图清单。--caxa-compat 核验主字体和大字体配对，不代表已在 CAXA 实机打开。
      简化绘制筛孔、散热孔等阵列时，先从同版本的完整孔表或圆柱面清单取样，再反算 DXF 示例的板上坐标，核对每个孔心和孔径。记录视向、原点、比例、取整精度、去重孔数与外缘净距。避让区会使局部孔位缺失，不能只验证节距与角度。图面引用孔表时，应随图附表并检查读回。
@@ -77,8 +78,8 @@
      投影检查结果为空时应逐项另查。INSERT 要核对块变换与原投影边界，变比例局部放大图需还原比例。体素图仅用于抽样比较，薄壁和相切处以解析交点和原几何为准。保留首轮疑点及复检结果，不能只依赖计数。
    - **Layer 2 (Visual Render Inspection & Optional CAXA Open)**:
      ```powershell
-     python scripts/render_inspection.py <drawing.pdf> --out-dir <scratch> [--dpi 300] [--crop name:x0,y0,x1,y1]
-     python scripts/caxa_bridge.py open <drawing.dwg>
+     python -B "$s/scripts/render_inspection.py" <drawing.pdf> --out-dir <scratch> [--dpi 300] [--crop name:x0,y0,x1,y1]
+     python -B "$s/scripts/caxa_bridge.py" open <drawing.dwg>
      ```
      核对整页以及关键放大区，记录尚未确认的遮挡、文字交叠、断线和标题栏侵入。指定 --out-dir 到试排目录，避免写入定稿。
 

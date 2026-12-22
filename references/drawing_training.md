@@ -16,9 +16,9 @@
 
 ## 运行方式
 
-在仓库根目录执行，specimens 需要 PyMuPDF。questions 默认不读答案键。
+先将 $s 设为本 Skill 根目录（见 SKILL.md），specimens 需要 PyMuPDF。questions 默认不读答案键。
 
-    $s = "."
+    $s = "<path-to-this-skill>"
     python -B "$s/scripts/drawing_training.py" questions --split holdout
     python -B "$s/scripts/drawing_training.py" grade ".\你的作答.json" --split holdout
     python -B "$s/scripts/drawing_training.py" selftest
@@ -40,10 +40,10 @@
 
 12 道合成题归为练习。答题前只发送题面，交卷后再评分。分值按完整题目和字段分别记录。已经看过的题不能再作为独立留出题。
 
-    python -B scripts/drawing_training.py --batch section questions
-    python -B scripts/drawing_training.py --batch section grade answers.json
-    python -B scripts/drawing_training.py --batch section selftest
-    python -B scripts/regression_sections.py
+    python -B "$s/scripts/drawing_training.py" --batch section questions
+    python -B "$s/scripts/drawing_training.py" --batch section grade answers.json
+    python -B "$s/scripts/drawing_training.py" --batch section selftest
+    python -B "$s/scripts/regression_sections.py"
 
 最后一项使用自包含合成样图和模拟对象验证模板参数、排布失败和实体改动，需安装 Shapely 2 及 PyMuPDF（pywin32 仅原生绘图需要）。不会启动 CAD。
 

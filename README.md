@@ -85,7 +85,7 @@ flowchart TD
 最低要求 **Python 3.11+**（三维 OCP 相关测试已在 Python 3.12 环境验证）。
 
 ```powershell
-# 基础安装（二维审图 / 自动避让 / 解析几何 / 11 组离线回归）
+# 基础安装（含 PyMuPDF / Shapely / NumPy / SciPy / Pillow；支持二维审图、自动避让、解析几何及 11 组离线回归）
 pip install -r requirements.txt
 
 # 可选：启用 STEP 三维投影与螺旋内螺纹校验（全部 15 组回归）
@@ -99,6 +99,7 @@ pip install "pywin32>=306"
 
 | 环境变量 | 默认值 | 说明 |
 |---|---|---|
+| `GB_SKILL_DIR` | 空 | 可选：指定本 Skill 安装目录，便于在任意图纸目录中引用脚本 |
 | `GB_DRAWING_PREFIX` | `GB` | 默认图号前缀（例如设为 `ACME` 时生成 `ACME-N10`） |
 | `GB_PYTHON` | `python` | 指定运行脚本与回归测试的 Python 解释器路径 |
 | `GB_OCP_DIR` | 空 | 独立存放 OCP 包的目录（运行时自动加入 `PYTHONPATH`） |
@@ -156,6 +157,7 @@ gb-mechanical-drawing-skill/
 ├── pyproject.toml           # Python 项目与可选依赖声明
 ├── requirements.txt         # 依赖清单
 ├── .gitignore
+├── .gitattributes
 ├── examples/                # 通用示例清单（批量复核 / 关键尺寸 / 装配可见性）
 ├── references/              # 19 份专项规范与经验文档 + fixtures/（9 份合成测试样例）
 └── scripts/                 # 103 个 Python 工具脚本与 15 组离线回归测试

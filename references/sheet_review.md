@@ -8,10 +8,10 @@
 
 ## 命令
 
-项目根目录、Python 3.11+，需要 PyMuPDF、Shapely 2、NumPy。含普通 B 样条时另需 SciPy。回放检查不启动 AutoCAD。
+将 $s 设为本 Skill 根目录（见 SKILL.md），Python 3.11+，需要 PyMuPDF、Shapely 2、NumPy。含普通 B 样条时另需 SciPy。回放检查不启动 AutoCAD。
 
 ```powershell
-$s = "."
+$s = "<path-to-this-skill>"
 $d = "<your-drawings-dir>"
 $n = "<your-native-samples-dir>"
 python -B "$s/scripts/sheet_scan.py" $d --summary

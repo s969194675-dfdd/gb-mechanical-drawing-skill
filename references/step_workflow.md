@@ -12,11 +12,11 @@
 
 ## 本机用法
 
-本机 Python 3.12 依赖 PyMuPDF、Shapely、NumPy，操作 AutoCAD 另需 pywin32。STEP 依赖及解释器见 [环境说明](../SKILL.md)。仅在当前进程加入专用目录，不要求修改系统配置。下面从仓库根目录执行，在空闲的训练目录选择新文件名。
+本机 Python 3.12 依赖 PyMuPDF、Shapely、NumPy，操作 AutoCAD 另需 pywin32。STEP 依赖及解释器见 [环境说明](../SKILL.md)。仅在当前进程加入专用目录，不要求修改系统配置。下面先将 $s 设为本 Skill 根目录，在空闲的训练目录选择新文件名。
 
 ```powershell
 # 先按 SKILL.md 的环境说明设置 $py 和可选的 GB_OCP_DIR
-$src = 'scripts'
+$s = '<path-to-this-skill>'; $src = "$s/scripts"
 $in = '<your-step-dir>'
 & $py -B "$src/step_atlas.py" $in './runs/projection_preview.pdf'
 $part = Join-Path $in '<part>.STEP'

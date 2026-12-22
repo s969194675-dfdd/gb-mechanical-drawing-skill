@@ -4,10 +4,10 @@
 
 ## 只读命令
 
-在仓库根目录，用 Python 3.11+、NumPy、Shapely 2、PyMuPDF。仅采集和实际出图需要 Windows 上的 AutoCAD 与 pywin32。常规单图先跑相关专项，不需要每次启动 CAD。
+将 $s 设为本 Skill 根目录（见 SKILL.md），用 Python 3.11+、NumPy、Shapely 2、PyMuPDF。仅采集和实际出图需要 Windows 上的 AutoCAD 与 pywin32。常规单图先跑相关专项，不需要每次启动 CAD。
 
 ```powershell
-$s = "."
+$s = "<path-to-this-skill>"
 python -B "$s/scripts/visible_contacts.py" <scene.json>
 python -B "$s/scripts/sheet_layout.py" "$s/references/fixtures/n05_layout.json"
 python -B "$s/scripts/regression_sheet.py"

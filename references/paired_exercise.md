@@ -7,10 +7,10 @@
 [paired_views.py](../scripts/paired_views.py) 适合主视为矩形、俯视在其下方的孔板。只处理正对主视、贯穿或平底的圆柱孔，且俯视中孔壁区间彼此分离。主视和俯视外框用各自闭合的四角直段 LWPOLYLINE。要求轮廓、孔壁、中心线分别在项目 01、03、04 层，并符合 Continuous、HIDDEN2、CENTER2 有效线型。逐条读模型空间实体，按图号和独立设计参数匹配。镜像、断开图、共享长轴线、分段孔壁、剖视和相贯孔另用[特征专项](feature_checks.md)。不从待验图反推标准答案。
 
 ```powershell
-$s = "scripts"
+$s = "<path-to-this-skill>"
 $b = "<your-exercise-dir>"
 $p = (Get-Item "$b/replay/native/*N10*.dxf").FullName
-python -B "$s/paired_views.py" $p "$b/key.json" N10
+python -B "$s/scripts/paired_views.py" $p "$b/key.json" N10
 ```
 
 - 设计键是数组，每项含 code（不带图号前缀，默认 `GB-`，可用环境变量 `GB_DRAWING_PREFIX` 覆盖）、scale（纸面长除以实长）、views（主视、俯视的左下右上）和 bores。每孔按从左到右给出 [主视圆心 X、Y、纸面半径、俯视孔底 Y、引线文字]。通孔将孔底 Y 写为俯视上边，盲孔须有对应横向虚线。文字及 sizes 由整图评分另验。此处统一纸面容差 0.01 mm，仅为训练比较阈值。
@@ -27,7 +27,7 @@ python -B "$s/paired_views.py" $p "$b/key.json" N10
 
 ```powershell
 $n = (Get-Item "<your-draft-dir>/*N06*.dxf").FullName
-python -B "$s/auto_routes.py" $n "$s/../references/spacing_example.json"
+python -B "$s/scripts/auto_routes.py" $n "$s/references/spacing_example.json"
 ```
 
 ## 从零绘制及整图评分
@@ -39,12 +39,12 @@ python -B "$s/auto_routes.py" $n "$s/../references/spacing_example.json"
 5. [score_exercise.py](../scripts/score_exercise.py) 检查题本封存、答卷与回执关联、原生尺寸、比例、文字替代、DXF 几何、引线实体、自动避让重放及打印。六项全过才计一张。缺图或不可读照计分母。执行后检查 issues 或 error，已用试题的复验成绩不能并入新题首测。
 
 ```powershell
-python -B "$s/blank_sheet.py" "$b/answers/N10.txt"
+python -B "$s/scripts/blank_sheet.py" "$b/answers/N10.txt"
 # 仅对尚未出图的独立新批次启动原生应用
-# python -B "$s/plot_exercise.py" $newBatch N13 N14
-python -B "$s/score_exercise.py" $b "$b/replay/native" --seal e5c8cf945222950f48f371d140f5e9a846452f612c5c965951ead5c9d9a93d19
-python -B "$s/score_exercise.py" "$b/fresh" "$b/fresh/native" --seal 5b3e4660f1c3d248c3b24fcb53c41826c983b8d1a63ea8941f3f85b6e25358bd
-python -B "$s/regression_exercise.py"
+# python -B "$s/scripts/plot_exercise.py" $newBatch N13 N14
+python -B "$s/scripts/score_exercise.py" $b "$b/replay/native" --seal e5c8cf945222950f48f371d140f5e9a846452f612c5c965951ead5c9d9a93d19
+python -B "$s/scripts/score_exercise.py" "$b/fresh" "$b/fresh/native" --seal 5b3e4660f1c3d248c3b24fcb53c41826c983b8d1a63ea8941f3f85b6e25358bd
+python -B "$s/scripts/regression_exercise.py"
 ```
 
 回放无需启动 CAD。使用 Python 3.11+、Shapely 2、PyMuPDF、NumPy。本训练不覆盖自由布图、斜孔、钻尖、装配、三维制造验证或实体打印。

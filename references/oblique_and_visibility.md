@@ -8,10 +8,10 @@
 
 ## 只读命令
 
-以下示例在仓库根目录运行。单线求交仅用 Python 3.11+ 标准库。装配可见性需要 NumPy、PyMuPDF 和场景源证据。解析对照另需 SciPy、Shapely 2。先查单线或单图，完整复测单独执行。
+以下示例中 $s 指向本 Skill 根目录（见 SKILL.md）。单线求交仅用 Python 3.11+ 标准库。装配可见性需要 NumPy、PyMuPDF 和场景源证据。解析对照另需 SciPy、Shapely 2。先查单线或单图，完整复测单独执行。
 
 ```powershell
-$s = "."
+$s = "<path-to-this-skill>"
 python -B "$s/scripts/solid_probe.py" --solid "$s/references/fixtures/n04_solid.json" --origin 0 0 20 --direction 1 0 0
 python -B "$s/scripts/assembly_visibility.py" <scene.json> --summary
 python -B "$s/scripts/regression_solids.py"

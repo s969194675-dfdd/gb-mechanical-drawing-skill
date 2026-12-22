@@ -13,7 +13,7 @@
 3. [direct_diameter.py](../scripts/direct_diameter.py) 检查直接标径的全部目标，输入来自独立设计。依次查圆、DXF 第 10 和 15 组定义点、中心、测量值、符号和文字、匿名块直线及两个实心箭头，另查打印 PDF 对应三角形和直径贯穿线。仅支持项目模型空间、完整直径线和未截断的矢量打印。采用纸面 0.01 mm、打印 0.20 mm 的测试阈值。线段分割、文字中断、替代箭头、非标准字码或光栅 PDF 应转人工。不要用全图无碰撞代替检查。
 
 ```powershell
-$s = "."
+$s = "<path-to-this-skill>"
 $b = "<your-view-trial-dir>"
 $p = (Get-Item "$b/pass1/*N13*.dxf").FullName
 python -B "$s/scripts/direct_diameter.py" $p '[[120,144,24]]' --scale 1

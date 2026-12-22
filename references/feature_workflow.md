@@ -15,11 +15,11 @@
 
 ### 检查命令
 
-在仓库根目录使用 Python 3.12，Open CASCADE、PyMuPDF、Shapely、NumPy 和 AutoCAD COM 依赖与 [实体流程](step_workflow.md) 相同。命令行的 PYTHONPATH 只用于当前进程。下列查询均不写入原件。
+先将 $s 设为本 Skill 根目录（见 SKILL.md），使用 Python 3.12，Open CASCADE、PyMuPDF、Shapely、NumPy 和 AutoCAD COM 依赖与 [实体流程](step_workflow.md) 相同。命令行的 PYTHONPATH 只用于当前进程。下列查询均不写入原件。
 
 ```powershell
 # 先按 SKILL.md 的环境说明设置 $py 和可选的 GB_OCP_DIR
-$src = 'scripts'
+$s = '<path-to-this-skill>'; $src = "$s/scripts"
 $base = '<your-step-dir>'
 $part = Join-Path $base '<part>.STEP'
 & $py -B "$src/feature_inventory.py" $part

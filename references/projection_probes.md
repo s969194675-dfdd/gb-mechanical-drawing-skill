@@ -4,10 +4,10 @@
 
 ## 批量运行方式
 
-在仓库根目录使用 Python 3.11+、PyMuPDF 和 Shapely 2。带源核对另见[轴向截面](sections_and_layout.md)。每条命令只读。常规试排按图号检查，交付前另跑整批。
+先将 $s 设为本 Skill 根目录（见 SKILL.md），使用 Python 3.11+、PyMuPDF 和 Shapely 2。带源核对另见[轴向截面](sections_and_layout.md)。每条命令只读。常规试排按图号检查，交付前另跑整批。
 
 ```powershell
-$s = "."
+$s = "<path-to-this-skill>"
 $m = "$s/examples/release_manifest.example.json"
 $d = "<your-drawings-dir>"
 python -B "$s/scripts/release_gate.py" $d $m --sheet GB-P02 --summary --caxa-compat

@@ -1,11 +1,11 @@
 # 轴向剖切与线性尺寸排布
 
-适用于有独立源几何证据的零件。脚本使用 Python 3.11+。识别与排布可单独运行，无需连接 CAD。DXF 和 PDF 剖面交叉核对使用 PyMuPDF 及 Shapely 2，原生试画还需 pywin32。以下命令在仓库根目录运行。
+适用于有独立源几何证据的零件。脚本使用 Python 3.11+。识别与排布可单独运行，无需连接 CAD。DXF 和 PDF 剖面交叉核对使用 PyMuPDF 及 Shapely 2，原生试画还需 pywin32。以下命令中 $s 指向本 Skill 根目录（见 SKILL.md）。
 
 ## 1. 从源几何确定剖切区
 
 ```powershell
-$s = "."
+$s = "<path-to-this-skill>"
 $src = "<your-source-geometry.json>"
 python -B "$s/scripts/recognize_bores.py" $src --y 0 --summary
 ```

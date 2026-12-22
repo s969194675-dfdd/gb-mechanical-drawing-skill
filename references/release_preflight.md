@@ -25,10 +25,10 @@
 
 ## 运行发布门禁与自包含回归
 
-在仓库根目录执行，Python 3.11+ 需 PyMuPDF（fitz）和 Shapely 2。回归脚本使用内置合成样图，完全离线只读。
+将 $skill 设为本 Skill 根目录（见 SKILL.md），Python 3.11+ 需 PyMuPDF（fitz）和 Shapely 2。回归脚本使用内置合成样图，完全离线只读。
 
 ```powershell
-$skill = "."
+$skill = "<path-to-this-skill>"
 $drawings = "<your-drawings-dir>"
 $spec = "$skill/examples/release_manifest.example.json"
 python -B "$skill/scripts/release_gate.py" $drawings $spec --sheet GB-P02 --caxa-compat --summary
@@ -45,9 +45,9 @@ python -B "$skill/scripts/regression_features.py"
 
 ## 关键尺寸交叉证据（单独运行）
 
-从仓库根目录运行以下命令，使用与上述回归相同的 Python：
+使用与上述回归相同的 Python 和 $skill 路径运行：
 
-    python -B scripts/critical_dimensions.py <project-root> examples/critical_dimensions.example.json
+    python -B "$skill/scripts/critical_dimensions.py" <project-root> "$skill/examples/critical_dimensions.example.json"
 
 如需锁定预期实体映射防止替换，可追加 `--pinned-locators <pinned.json>`。该工具核对几何快照与对应源模型指纹，重算选定面/圆柱的尺寸；按 DXF 句柄、尺寸界线原点、方向与局部比例读回；用封存 PDF 的固定坐标检查 SHX 正文和局部墨迹。PDF 不是独立的字形 OCR，源模型未重新打开。图纸允差来自标注，数值读回精度不放宽名义比较的区间边界。指纹、句柄或位置变化后，重新建立证据，不沿用旧测点。
 
