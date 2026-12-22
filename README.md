@@ -2,7 +2,7 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3776AB.svg)](pyproject.toml)
-[![Offline Regressions](https://img.shields.io/badge/Regressions-15%2F15%20groups%20(299%20tests)-brightgreen.svg)](scripts/run_regressions.py)
+[![Offline Regressions](https://img.shields.io/badge/Regressions-15%2F15%20groups%20(301%20tests)-brightgreen.svg)](scripts/run_regressions.py)
 
 ## English Overview
 
@@ -12,7 +12,7 @@ Key capabilities:
 - **Progressive `SKILL.md` knowledge base**: Task-routed playbooks covering GB/T part drawings, assembly drawings, BOMs, GD&T, threads, sections, and 53 documented drafting pitfalls.
 - **Deterministic DXF/PDF audit & release gate**: Layer/lineweight (`2:1`), `GB_FS` SHX font pairing (`--caxa-compat`), PDF vector line-through-digit occlusion checks, circle-pattern & balloon/BOM parity probes, SHA-256 manifest gates, and critical-dimension cross-checks.
 - **3D STEP projection & feature verification**: Open CASCADE (`cadquery-ocp`) HLR edge coverage, coaxial/bore/keyway/thread extraction, stepped/local sections, helical thread ray-probing, and triangular-mesh assembly leader visibility replay.
-- **Self-contained offline regression suite**: **11/11 core groups (178 tests)** run without OCP or CAD; **15/15 groups (299 tests)** run with `cadquery-ocp`. All fixtures are synthetic — zero external CAD files or private project dependencies required.
+- **Self-contained offline regression suite**: **11/11 core groups (180 tests)** run without OCP or CAD; **15/15 groups (301 tests)** run with `cadquery-ocp`. All fixtures are synthetic — zero external CAD files or private project dependencies required.
 
 > **Disclaimer**: This toolkit is an engineering-aid and verification assistant. Automated checks (`PASS_2D_PREFLIGHT`, `PARTIAL_2D_ONLY`, `PASS_SCOPED`) cover only implemented rules and sample parameters — they do **not** replace qualified engineer review, official GB/T standard compliance sign-off, native CAD reopening, full-scale plotting checks, or manufacturing inspection.
 
@@ -34,7 +34,31 @@ Key capabilities:
 4. **CAXA 字体互通与调用（Windows）**
    `caxa_bridge.py` 用于检查 AutoCAD 与 CAXA CAD 的国标字体配置、按需同步字体并安全调用 CAXA 打开图纸。所有本机软件路径均已改为环境变量或命令行参数（支持 `CAXA_EXE` / `AUTOCAD_FONT_DIR`），不含写死路径。
 5. **不依赖外部文件的全离线回归测试**
-   内置合成样例生成器 `_synthetic_fixtures.py`，可现场生成 DXF/PDF/DWG 测试样本，不依赖任何私有项目或外部 CAD 文件。离线模式下 `--no-ocp` 通过 **11/11 组（178 项测试）**，安装 OCP 后通过 **15/15 组（299 项测试）**。
+   内置合成样例生成器 `_synthetic_fixtures.py`，可现场生成 DXF/PDF/DWG 测试样本，不依赖任何私有项目或外部 CAD 文件。离线模式下 `--no-ocp` 通过 **11/11 组（180 项测试）**，安装 OCP 后通过 **15/15 组（301 项测试）**。
+
+---
+
+## 效果预览
+
+以下样图均由仓库内置的 `_synthetic_fixtures.py`、`sheet_scan.py` 与 `render_inspection.py` 完全离线生成，不含任何私有项目或外部图纸。
+
+### 1. 三视图投影对齐辅助线（`--proj-guides`）
+
+红线为水平「高平齐」参考线，蓝线为竖直「长对正」参考线，配合 `audit_gb_drawing.py` 中的「宽相等」（俯视图纵深 vs 左视图宽度）校验，可直接目检多视图对齐误差。
+
+![三视图投影对齐辅助线示例](assets/demo_proj_guides.png)
+
+### 2. 全图冲突自动定位（`sheet_scan.py` + `render_inspection.py --findings`）
+
+自动检出 6 类图面冲突（`CROSS` 标注线交叉、`FRAME` 越出内图框、`OVERLAP` 标注线重合、`TEXT_LINE` 线压字、`TEXT_TEXT` 文字重叠、`ZONE` 侵入标题栏），在整页图上用红框和编号标记，方便逐项核查。
+
+![全图冲突红框编号总览示例](assets/demo_findings_overview.png)
+
+### 3. 单点放大复核图（按编号自动裁切）
+
+每处冲突同步导出带规则名称的高清局部放大图（以下为 `#4 TEXT_LINE` 线穿过尺寸数字 `28.5`），便于直接交给人工或视觉模型确认，避免在大图中漏看细节。
+
+![TEXT_LINE 冲突局部放大复核示例](assets/demo_finding_zoom.png)
 
 ---
 
@@ -121,10 +145,10 @@ pip install "pywin32>=306"
 ## 常用命令示例
 
 ```powershell
-# 1. 运行离线核心回归（11/11 组，178 项测试，无需 OCP 和 CAD）
+# 1. 运行离线核心回归（11/11 组，180 项测试，无需 OCP 和 CAD）
 python -B scripts/run_regressions.py --no-ocp
 
-# 2. 已安装 cadquery-ocp 时，运行完整回归（15/15 组，299 项测试）
+# 2. 已安装 cadquery-ocp 时，运行完整回归（15/15 组，301 项测试）
 python -B scripts/run_regressions.py --all
 
 # 3. 运行合成题库自检并生成矢量样图
@@ -138,8 +162,9 @@ python -B scripts/audit_gb_drawing.py path/to/drawing.dxf --strict --caxa-compat
 # 5. 按清单批量做出图前复核（格式参见 examples/release_manifest.example.json）
 python -B scripts/release_gate.py path/to/drawings examples/release_manifest.example.json --summary --caxa-compat
 
-# 6. 全图文字与线条冲突扫描
-python -B scripts/sheet_scan.py path/to/drawings --summary
+# 6. 全图文字与线条冲突扫描 + 生成带红框与编号的复核图
+python -B scripts/sheet_scan.py path/to/drawing.dxf | Set-Content -Encoding utf8 scan.json
+python -B scripts/render_inspection.py path/to/drawing.pdf --out-dir inspect_png --findings scan.json
 
 # 7. 检查本机 CAXA 安装与国标字体状态（Windows）
 python -B scripts/caxa_bridge.py status
@@ -158,6 +183,7 @@ gb-mechanical-drawing-skill/
 ├── requirements.txt         # 依赖清单
 ├── .gitignore
 ├── .gitattributes
+├── assets/                  # 离线合成示例截图（投影辅助线 / 红框总览 / 局部放大）
 ├── examples/                # 通用示例清单（批量复核 / 关键尺寸 / 装配可见性）
 ├── references/              # 19 份专项规范与经验文档 + fixtures/（9 份合成测试样例）
 └── scripts/                 # 103 个 Python 工具脚本与 15 组离线回归测试

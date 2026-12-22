@@ -712,6 +712,8 @@ def _check_view_alignment(issues, thick_bboxes):
         if max(vc[2] - vc[0], vc[3] - vc[1]) >= 25.0
     ]
     proj_checks = []
+    horiz_pairs: dict[int, list[int]] = {}
+    vert_pairs: dict[int, list[int]] = {}
     for i in range(len(views)):
         for j in range(i + 1, len(views)):
             a, b = views[i], views[j]
@@ -728,8 +730,11 @@ def _check_view_alignment(issues, thick_bboxes):
                             "pair": "Front-Left (高平齐)",
                             "dy_bot": round(dy_bot, 2),
                             "dy_top": round(dy_top, 2),
+                            "boxes": [list(a), list(b)],
                         }
                     )
+                    left_idx, right_idx = (i, j) if a[2] < b[0] else (j, i)
+                    horiz_pairs.setdefault(left_idx, []).append(right_idx)
                     if dy_bot > 0.30 or dy_top > 0.30:
                         issues.append(
                             f"Projection alignment error (高平齐): Front/Left views misaligned by dy_bot={dy_bot:.2f} mm, dy_top={dy_top:.2f} mm!"
@@ -746,11 +751,37 @@ def _check_view_alignment(issues, thick_bboxes):
                             "pair": "Front-Top (长对正)",
                             "dx_left": round(dx_l, 2),
                             "dx_right": round(dx_r, 2),
+                            "boxes": [list(a), list(b)],
                         }
                     )
+                    front_idx, top_idx = (i, j) if a[1] > b[3] else (j, i)
+                    vert_pairs.setdefault(front_idx, []).append(top_idx)
                     if dx_l > 0.30 or dx_r > 0.30:
                         issues.append(
                             f"Projection alignment error (长对正): Front/Top views misaligned by dx_left={dx_l:.2f} mm, dx_right={dx_r:.2f} mm!"
+                        )
+    # Depth equality check (宽相等): Top view height vs Left view width anchored on the same Front view
+    for f_idx in sorted(set(horiz_pairs) & set(vert_pairs)):
+        for l_idx in horiz_pairs[f_idx]:
+            for t_idx in vert_pairs[f_idx]:
+                top_box = views[t_idx]
+                left_box = views[l_idx]
+                top_depth = top_box[3] - top_box[1]
+                left_depth = left_box[2] - left_box[0]
+                d_depth = abs(top_depth - left_depth)
+                if top_depth > 15.0 and left_depth > 15.0 and d_depth < 5.0:
+                    proj_checks.append(
+                        {
+                            "pair": "Top-Left (宽相等)",
+                            "top_depth": round(top_depth, 2),
+                            "left_depth": round(left_depth, 2),
+                            "diff": round(d_depth, 2),
+                            "boxes": [list(top_box), list(left_box)],
+                        }
+                    )
+                    if d_depth > 0.30:
+                        issues.append(
+                            f"Projection alignment error (宽相等): Top depth ({top_depth:.2f} mm) vs Left width ({left_depth:.2f} mm) differ by {d_depth:.2f} mm!"
                         )
     return views, proj_checks
 

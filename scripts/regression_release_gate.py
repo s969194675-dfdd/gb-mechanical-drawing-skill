@@ -401,6 +401,34 @@ class ReleaseRegression(unittest.TestCase):
         # 6) caxa_bridge explicit nonexistent exe_override must not fall back
         self.assertFalse(caxa_bridge.find_caxa_install(Path(r"Z:\nonexistent\CDRAFT_Plus.exe"))["found"])
 
+    def test_14_view_alignment_width_equality(self):
+        # 1) Valid 3-view First-Angle layout: Front + Top (depth=30) + Left (width=30)
+        issues = []
+        _, checks = gate.audit._check_view_alignment(
+            issues,
+            [(50.0, 120.0, 130.0, 170.0), (50.0, 60.0, 130.0, 90.0), (155.0, 120.0, 185.0, 170.0)],
+        )
+        self.assertEqual(issues, [])
+        self.assertEqual({c["pair"] for c in checks}, {"Front-Left (高平齐)", "Front-Top (长对正)", "Top-Left (宽相等)"})
+        self.assertTrue(all("boxes" in c and len(c["boxes"]) == 2 for c in checks))
+
+        # 2) Depth mismatch (Top depth 31.2 mm vs Left width 30.0 mm)
+        issues = []
+        _, checks = gate.audit._check_view_alignment(
+            issues,
+            [(50.0, 120.0, 130.0, 170.0), (50.0, 58.8, 130.0, 90.0), (155.0, 120.0, 185.0, 170.0)],
+        )
+        self.assertTrue(any("宽相等" in msg and "1.20" in msg for msg in issues), issues)
+
+        # 3) Partial/small view (depth diff >= 5.0 mm) must not false-trigger
+        issues = []
+        _, checks = gate.audit._check_view_alignment(
+            issues,
+            [(50.0, 120.0, 130.0, 170.0), (50.0, 68.0, 130.0, 90.0), (155.0, 120.0, 185.0, 170.0)],
+        )
+        self.assertEqual(issues, [])
+        self.assertFalse(any(c["pair"] == "Top-Left (宽相等)" for c in checks))
+
 
 if __name__ == "__main__":
     if len(sys.argv) == 3:

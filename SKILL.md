@@ -82,7 +82,7 @@ PY="${GB_PYTHON:-python3}"
 | 单张 DXF/PDF 严格审图 | `$s/scripts/audit_gb_drawing.py <dxf> --strict --caxa-compat --no-write` | 基础 |
 | 批量发布门禁复核 | `$s/scripts/release_gate.py <dir> <manifest.json> --summary --caxa-compat`（单图加 `--sheet <drawing_no>`） | 基础 |
 | 全图文字压线与碰撞扫描 | `$s/scripts/sheet_scan.py <dxf_or_dir> --summary`（审图页加 `--html <new.html>`） | 基础 |
-| 整页与局部放大渲染（目检） | `$s/scripts/render_inspection.py <pdf> --out-dir <dir> --proj-guides` | 基础 |
+| 整页与局部放大渲染（目检 / 红框定位） | `$s/scripts/render_inspection.py <pdf> --out-dir <dir> --proj-guides --findings <scan.json>` | 基础 |
 | 关键尺寸图模交叉校验 | `$s/scripts/critical_dimensions.py <root> <spec.json>` | 基础 |
 | 完整圆直接标径双箭头核对 | `$s/scripts/direct_diameter.py <dxf> '[[cx,cy,d]]' --scale <k>` | 基础 |
 | STEP 三视图速览 / 特征分流 | `$s/scripts/step_atlas.py <step_dir> <out.pdf>` / `$s/scripts/feature_inventory.py <part.step>` | OCP |

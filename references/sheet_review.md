@@ -17,6 +17,9 @@ $n = "<your-native-samples-dir>"
 python -B "$s/scripts/sheet_scan.py" $d --summary
 python -B "$s/scripts/sheet_scan.py" $n --native-receipt "$n/native_readback.json"
 python -B "$s/scripts/sheet_scan.py" $dxf --layout --html $newHtml
+# 需要直接交给视觉模型或人工按编号复核时，导出带红框与编号的整页及局部放大 PNG
+python -B "$s/scripts/sheet_scan.py" $dxf | Set-Content -Encoding utf8 "$outDir/scan.json"
+python -B "$s/scripts/render_inspection.py" $pdf --out-dir "$outDir/png" --findings "$outDir/scan.json"
 python -B "$s/scripts/regression_scan.py"
 ```
 

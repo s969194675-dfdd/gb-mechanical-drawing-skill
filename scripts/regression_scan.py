@@ -170,6 +170,41 @@ class SyntheticSheetScanTests(unittest.TestCase):
             reused = scan.inspect_sheet(self.clean, parsed_blocks=cached)
         self.assertEqual(reused, direct)
 
+    def test_render_inspection_findings_overlay(self):
+        import json
+        from PIL import Image
+        import render_inspection
+
+        report = scan.inspect_sheet(self.bad)
+        self.assertEqual(len(report["findings"]), 6, report["findings"])
+        with tempfile.TemporaryDirectory() as td:
+            td_path = Path(td)
+            fjson = td_path / "findings.json"
+            fjson.write_text(json.dumps(report, ensure_ascii=False), encoding="utf-8")
+            outs = render_inspection.render_pdf(
+                self.bad.with_suffix(".pdf"),
+                out_dir=td_path / "png",
+                dpi=150,
+                crop_dpi=220,
+                auto_crops=False,
+                findings=fjson,
+            )
+            self.assertIn("findings_full", outs)
+            for idx in range(1, 7):
+                key = f"finding_{idx:02d}"
+                self.assertIn(key, outs, outs)
+                p = Path(outs[key])
+                self.assertTrue(p.is_file() and p.stat().st_size > 0, p)
+                with Image.open(p) as im:
+                    rgb = im.convert("RGB")
+                    has_red = any(r > 180 and g < 80 and b < 80 for r, g, b in rgb.getdata())
+                    self.assertTrue(has_red, f"missing red highlight in {p.name}")
+            full_p = Path(outs["findings_full"])
+            self.assertTrue(full_p.is_file() and full_p.stat().st_size > 0)
+            with Image.open(full_p) as im:
+                rgb = im.convert("RGB")
+                self.assertTrue(any(r > 180 and g < 80 and b < 80 for r, g, b in rgb.getdata()))
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
