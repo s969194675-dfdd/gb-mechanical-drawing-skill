@@ -114,7 +114,7 @@ flowchart TD
 pip install -r requirements.txt
 
 # 可选：启用 STEP 三维投影与螺旋内螺纹校验（全部 15 组回归）
-pip install "cadquery-ocp-novtk>=7.9"
+pip install "cadquery-ocp-novtk>=7.9,<8.0"
 
 # 可选：Windows 下驱动本机 AutoCAD / CAXA（COM 接口）
 pip install "pywin32>=306"

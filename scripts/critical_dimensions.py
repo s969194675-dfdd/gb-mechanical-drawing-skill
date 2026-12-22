@@ -33,8 +33,9 @@ def require(ok,message):
 
 
 def pinned_file(root, rel, digest):
-    path = (root / rel).resolve()
-    require(path.is_relative_to(root) and not Path(rel).is_absolute(),
+    root_path = Path(root).resolve()
+    path = (root_path / rel).resolve()
+    require(path.is_relative_to(root_path) and not Path(rel).is_absolute(),
             "evidence must be relative and inside the project")
     require(path.is_file() and sha256(path) == digest,
             f"missing or changed fingerprint: {rel}")

@@ -6,7 +6,7 @@ scipy>=1.11
 Pillow>=10.0
 
 # Optional: STEP B-Rep projection, feature extraction, and helical-thread checks
-# cadquery-ocp-novtk>=7.9
+# cadquery-ocp-novtk>=7.9,<8.0
 
 # Optional: Windows AutoCAD / CAXA COM automation
 # pywin32>=306; sys_platform == "win32"

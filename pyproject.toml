@@ -36,13 +36,13 @@ dependencies = [
 
 [project.optional-dependencies]
 step = [
-  "cadquery-ocp-novtk>=7.9",
+  "cadquery-ocp-novtk>=7.9,<8.0",
 ]
 cad-windows = [
   "pywin32>=306; sys_platform == 'win32'",
 ]
 all = [
-  "cadquery-ocp-novtk>=7.9",
+  "cadquery-ocp-novtk>=7.9,<8.0",
   "pywin32>=306; sys_platform == 'win32'",
 ]
 

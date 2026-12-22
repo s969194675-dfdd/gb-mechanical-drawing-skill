@@ -64,6 +64,6 @@ jobs:
           cache: "pip"
           cache-dependency-path: requirements.txt
       - name: Install core and Open CASCADE dependencies
-        run: pip install -r requirements.txt "cadquery-ocp-novtk>=7.9"
+        run: pip install -r requirements.txt "cadquery-ocp-novtk>=7.9,<8.0"
       - name: Run full regressions (15 groups)
         run: python -B scripts/run_regressions.py --all
