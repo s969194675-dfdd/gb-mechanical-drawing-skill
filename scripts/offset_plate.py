@@ -24,8 +24,8 @@ def fixture():
     ])
 
 
-def solid(data):
-    block = sv.BRepPrimAPI_MakeBox(*data["size"]).Shape()
+def solid(data, *, blank=None):
+    block = blank if blank is not None else sv.BRepPrimAPI_MakeBox(*data["size"]).Shape()
     for x, y, levels in data["holes"]:
         for r, z in levels:
             axis = sv.gp_Ax2(sv.gp_Pnt(x, y, z), sv.gp_Dir(0, 0, 1))

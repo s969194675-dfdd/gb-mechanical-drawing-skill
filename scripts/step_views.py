@@ -34,10 +34,10 @@ def walk(body,kind):
         yield it.Current()
         it.Next()
 
-def bounds(body):
+def bounds(body, *, precise=False):
     b=Bnd_Box()
     BRepBndLib.AddOptimal_s(body,b,False,False)
-    return [round(a,6) for a in b.Get()]
+    return list(b.Get()) if precise else [round(a,6) for a in b.Get()]
 
 def shape(path):
     reader=STEPControl_Reader()
@@ -48,14 +48,20 @@ def shape(path):
         raise ValueError('need a valid single solid')
     return body
 
-def cylinders(body):
+def cylinders(body, *, precise_origin=False, precise_dimensions=False):
     out=[]
     for face in walk(body,TopAbs_FACE):
         f=BRepAdaptor_Surface(TopoDS.Face_s(face))
         if f.GetType()!=GeomAbs_Cylinder: continue
         c=f.Cylinder()
         a=c.Axis()
-        out.append(dict(r=round(c.Radius(),6),origin=[round(x,6) for x in a.Location().Coord()],axis=[round(x,7) for x in a.Direction().Coord()],angle=round(f.LastUParameter()-f.FirstUParameter(),8),inside=face.Orientation()==TopAbs_REVERSED,bounds=bounds(face)))
+        out.append(dict(
+            r=c.Radius() if precise_dimensions else round(c.Radius(),6),
+            origin=[x if precise_origin else round(x,6) for x in a.Location().Coord()],
+            axis=[round(x,7) for x in a.Direction().Coord()],
+            angle=round(f.LastUParameter()-f.FirstUParameter(),8),
+            inside=face.Orientation()==TopAbs_REVERSED,
+            bounds=bounds(face, precise=precise_dimensions)))
     return out
 def project(body,origin=(0,0,0),normal=(0,0,1),right=(1,0,0)):
     algo=HLRBRep_Algo()
@@ -92,7 +98,10 @@ def line2(c,a,b,f=uv):
     return tuple(sorted((u,v)))
 
 def view(body,origin,normal):
-    vis,hid,outline,occluded=project(body,origin,normal)
+    return projected_view(project(body,origin,normal))
+
+def projected_view(projection):
+    vis,hid,outline,occluded=projection
     lines,circles=set(),{}
     hidden=[]
     for obj in [vis,outline]:

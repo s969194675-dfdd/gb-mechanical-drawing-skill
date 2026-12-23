@@ -8,6 +8,50 @@ from _common import finite
 from shapely import LineString, line_merge, unary_union
 
 
+PT = 72 / 25.4
+
+
+def _clip(lines, window):
+    out = []
+    def add(g):
+        if g.is_empty:
+            return
+        if g.geom_type == "LineString" and g.length > 0:
+            out.append(g)
+        elif hasattr(g, "geoms"):
+            for child in g.geoms:
+                add(child)
+    for line in lines:
+        add(line.intersection(window))
+    return out
+
+
+def ink_check(page, lines, window):
+    """Find white masks even when contour paths remain present in PDF content."""
+    import fitz
+    import numpy as np
+
+    x, y, X, Y = window.bounds
+    rect = fitz.Rect(x*PT, page.rect.height-Y*PT, X*PT, page.rect.height-y*PT)
+    dpi = 360
+    pix = page.get_pixmap(dpi=dpi, clip=rect, colorspace=fitz.csGRAY, annots=False)
+    raster = np.frombuffer(pix.samples, dtype=np.uint8).reshape(pix.height, pix.width)
+    count = missed = 0
+    first = None
+    for line in lines:
+        n = max(1, math.ceil(line.length / .10))
+        for j in range(n+1):
+            pt = line.interpolate(j/n, normalized=True)
+            u = math.floor(pt.x * dpi / 25.4) - pix.x
+            v = math.floor((page.rect.height - pt.y * PT) * dpi / 72) - pix.y
+            count += 1
+            if not (1 <= u < pix.width-1 and 1 <= v < pix.height-1
+                    and raster[v-1:v+2, u-1:u+2].min() < 100):
+                missed += 1
+                first = first or [round(pt.x, 3), round(pt.y, 3)]
+    return dict(samples=count, missed=missed, first_mm=first)
+
+
 def _r(value: float) -> float:
     return round(float(value), 5) + 0.0
 

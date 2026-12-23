@@ -99,6 +99,71 @@ class CadIsolation(unittest.TestCase):
             self.assertTrue(self.out.exists())
         self.assertTrue((self.out / "native_readback.json").is_file())
 
+    def test_dirty_blank_rollback_and_no_receipt(self):
+        app = self.app
+        blank = app.ActiveDocument
+        blank.FullName, blank.ModelSpace.Count = "", 0
+        blank.GetVariable.return_value = 5
+        blank.Close.side_effect = lambda save: setattr(app.Documents, "Count", 0)
+
+        def fault(*args, **kwargs):
+            app.Documents.Count = 1
+            raise Busy("styles")
+
+        self.cad.GBDrawing.side_effect = fault
+        with patch.object(self.cad, "_pdf", return_value=1) as probe:
+            with self.assertRaisesRegex(Busy, "styles"), self.cad.session(self.out):
+                self.cad._drawing(app, "A3")
+        blank.Close.assert_called_once_with(False)
+        app.Quit.assert_called_once()
+        self.assertEqual(probe.call_count, 2)
+        self.assertFalse((self.out / "native_readback.json").exists())
+
+    def test_never_rollback_foreign_or_nonempty(self):
+        app = self.app
+        def fault(*args, **kwargs):
+            app.Documents.Count = 1
+            raise Busy("styles")
+
+        self.cad.GBDrawing.side_effect = fault
+        for visible, name, entities in [(True, "", 0), (False, "other.dwg", 0), (False, "", 1)]:
+            app.Visible, app.Documents.Count = visible, 0
+            app.ActiveDocument.FullName, app.ActiveDocument.ModelSpace.Count = name, entities
+            with self.assertRaisesRegex(Busy, "styles"):
+                self.cad._drawing(app, "A3")
+        app.ActiveDocument.Close.assert_not_called()
+
+    def test_no_partial_batch_receipt(self):
+        with patch.object(self.cad, "_pdf", return_value=1):
+            with self.assertRaisesRegex(ValueError, "second"), self.cad.session(self.out) as (_, report):
+                report["sheets"].append({"code": "N01"})
+                raise ValueError("second")
+        self.assertFalse((self.out / "native_readback.json").exists())
+
+    def test_cold_probe(self):
+        probe = self.app.Documents.Add.return_value
+        probe.GetVariable.side_effect = [AttributeError(), AttributeError(), 1]
+        self.assertEqual(self.cad._pdf(self.app), 1)
+        self.app.Documents.Add.assert_called_once()
+        probe.Close.assert_called_once_with(False)
+
+    def test_busy_restore(self):
+        probe = self.app.Documents.Add.return_value
+        busy = Busy()
+        busy.hresult = -2147418111
+        probe.SetVariable.side_effect = [busy, None]
+        probe.GetVariable.side_effect = [0, 0, 1]
+        self.assertEqual(self.cad._pdf(self.app, 1), 1)
+        probe.Close.assert_called_once_with(False)
+
+    def test_probe_retry_limit(self):
+        probe = self.app.Documents.Add.return_value
+        probe.GetVariable.side_effect = AttributeError()
+        with self.assertRaises(AttributeError):
+            self.cad._pdf(self.app)
+        self.assertEqual(probe.GetVariable.call_count, 20)
+        probe.Close.assert_called_once_with(False)
+
     def test_probe_failure(self):
         self.app.Documents.Add.side_effect = Busy("probe")
         with self.assertRaises(Busy), self.cad.session(self.out):

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "gb-mechanical-drawing-skill"
-version = "7.8.2"
+version = "7.9.0"
 description = "Deterministic GB/T mechanical drawing authoring, STEP 3D projection verification, and automated DXF/PDF DRC audit Agent Skill."
 readme = "README.md"
 license = { text = "MIT" }

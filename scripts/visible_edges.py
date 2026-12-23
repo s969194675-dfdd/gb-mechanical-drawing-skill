@@ -10,10 +10,9 @@ from shapely.ops import unary_union
 import sheet_scan as sc
 import step_views as sv
 from _common import require
-from edge_coverage import compare
+from edge_coverage import compare, _clip, ink_check, PT
 
 LAYER = "01_粗实线_轮廓"
-PT = 72 / 25.4
 XY = (0, 0, 0)
 
 
@@ -36,7 +35,11 @@ def _sample(shape, project, k, offset):
 def projection(body, offset, k, *, origin=XY, normal=(0, 0, 1), right=(1, 0, 0)):
     """Return only visible sharp edges and silhouettes in paper mm, at a fixed view transform."""
     require(type(k) in (int, float) and math.isfinite(k) and k > 0, "scale")
-    visible, _, silhouette, _ = sv.project(body, origin, normal, right)
+    return projected_lines(sv.project(body, origin, normal, right), offset, k)
+
+
+def projected_lines(raw, offset, k):
+    visible, _, silhouette, _ = raw
     lines = _sample(visible, sv.uv, k, offset) + _sample(silhouette, sv.uv, k, offset)
     require(lines, "empty projection")
     return lines
@@ -52,7 +55,7 @@ def section(body, origin, normal, axes, k, offset):
     return lines
 
 
-def retained_section(body, offset, k, *, origin=XY, normal=(0, 0, 1), right=(1, 0, 0)):
+def retained_section(body, offset, k, *, origin=XY, normal=(0, 0, 1), right=(1, 0, 0), intersection=None):
     """Full section viewed from +normal. Project all material on the far side of the cut."""
     from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace
     from OCP.BRepPrimAPI import BRepPrimAPI_MakeHalfSpace
@@ -68,7 +71,9 @@ def retained_section(body, offset, k, *, origin=XY, normal=(0, 0, 1), right=(1, 
     kept = cut.Shape()
     require(not kept.IsNull() and sv.BRepCheck_Analyzer(kept).IsValid(), "invalid cut body")
     require(any(True for _ in sv.walk(kept, sv.TopAbs_SOLID)), "empty section")
-    require(any(True for _ in sv.edges(sv.BRepAlgoAPI_Section(body, plane, True).Shape())),
+    if intersection is None:
+        intersection = sv.BRepAlgoAPI_Section(body, plane, True).Shape()
+    require(any(True for _ in sv.edges(intersection)),
             "plane misses solid")
     return projection(kept, offset, k, normal=normal, right=right)
 
@@ -132,44 +137,6 @@ def pdf_lines(page):
                 result.append(line)
     require(result, "no vector outline layer in print")
     return result
-
-
-def _clip(lines, window):
-    out = []
-    def add(g):
-        if g.is_empty:
-            return
-        if g.geom_type == "LineString" and g.length > 0:
-            out.append(g)
-        elif hasattr(g, "geoms"):
-            for child in g.geoms:
-                add(child)
-    for line in lines:
-        add(line.intersection(window))
-    return out
-
-
-def ink_check(page, lines, window):
-    """Find white masks even when contour paths remain present in PDF content."""
-    x, y, X, Y = window.bounds
-    rect = fitz.Rect(x*PT, page.rect.height-Y*PT, X*PT, page.rect.height-y*PT)
-    dpi = 360
-    pix = page.get_pixmap(dpi=dpi, clip=rect, colorspace=fitz.csGRAY, annots=False)
-    raster = np.frombuffer(pix.samples, dtype=np.uint8).reshape(pix.height, pix.width)
-    count = missed = 0
-    first = None
-    for line in lines:
-        n = max(1, math.ceil(line.length / .10))
-        for j in range(n+1):
-            pt = line.interpolate(j/n, normalized=True)
-            u = math.floor(pt.x * dpi / 25.4) - pix.x
-            v = math.floor((page.rect.height - pt.y * PT) * dpi / 72) - pix.y
-            count += 1
-            if not (1 <= u < pix.width-1 and 1 <= v < pix.height-1
-                    and raster[v-1:v+2, u-1:u+2].min() < 100):
-                missed += 1
-                first = first or [round(pt.x, 3), round(pt.y, 3)]
-    return dict(samples=count, missed=missed, first_mm=first)
 
 
 def check_view(page, expected, editable, printed, *, margin=1.0):

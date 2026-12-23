@@ -85,14 +85,29 @@ def _start():
 def _pdf(app, saved=None):
     probe = app.Documents.Add("acadiso.dwt")
     with _guard("close PDFSHX probe", lambda: probe.Close(False)):
-        if saved is not None and int(probe.GetVariable("PDFSHX")) != saved:
-            probe.SetVariable("PDFSHX", com.VARIANT(pythoncom.VT_I2, saved))
-        return int(probe.GetVariable("PDFSHX"))
+        # Keep the same temporary document. On cold startup late-bound
+        # methods can briefly be absent even after Documents.Add succeeds.
+        for attempt in range(20):
+            time.sleep(.5)
+            try:
+                value = int(probe.GetVariable("PDFSHX"))
+                if saved is None or value == saved:
+                    return value
+                probe.SetVariable("PDFSHX", com.VARIANT(pythoncom.VT_I2, saved))
+                return int(probe.GetVariable("PDFSHX"))
+            except (AttributeError, pythoncom.com_error) as exc:
+                if attempt == 19 or (not isinstance(exc, AttributeError)
+                                     and exc.hresult not in (-2147418111, -2147417846)):
+                    raise
 
 
-def _finish(app, saved, out, report):
+def _finish(app, saved, out, report, complete=True):
     time.sleep(2)
     report["PDFSHX"] = [saved, _pdf(app, saved)]
+    if not complete:
+        if report["PDFSHX"][1] != saved:
+            raise RuntimeError("PDFSHX restore failed")
+        return
     with (out / "native_readback.json").open("x", encoding="utf8") as f:
         json.dump(report, f, ensure_ascii=False, indent=2, allow_nan=False)
     if report["PDFSHX"][1] != saved:
@@ -116,8 +131,10 @@ def session(out):
             saved = _pdf(app)
             # Reserve only after startup. If another job wins the race, never reuse it.
             out.mkdir(exist_ok=False)
-            with _guard("restore PDFSHX or write receipt", lambda: _finish(app, saved, out, report)):
+            complete = False
+            with _guard("restore PDFSHX or write receipt", lambda: _finish(app, saved, out, report, complete)):
                 yield app, report
+                complete = True
 
 
 def _drawing(app, paper):
@@ -126,14 +143,24 @@ def _drawing(app, paper):
         time.sleep(3)
         try:
             return GBDrawing(app, paper=paper)
-        except AttributeError:
-            if app.Visible or int(app.Documents.Count) != before + 1:
-                raise
-            blank = app.ActiveDocument
-            if blank.FullName or blank.ModelSpace.Count:
-                raise
-            blank.Close(False)
-            if attempt:
+        except BaseException as failure:
+            # DBMOD can reflect just the layer/style edits made by the constructor.
+            # Only roll back the extra blank in this dedicated, still-hidden instance.
+            try:
+                time.sleep(1)
+                if app.Visible or int(app.Documents.Count) != before + 1:
+                    raise RuntimeError("no single new hidden document")
+                blank = app.ActiveDocument
+                if blank.FullName or blank.ModelSpace.Count or app.Visible:
+                    raise RuntimeError("not an empty initialization document")
+                blank.Close(False)
+                time.sleep(1)
+                if int(app.Documents.Count) != before:
+                    raise RuntimeError("initialization document did not close")
+            except Exception as cleanup:
+                failure.add_note(f"initialization rollback skipped or failed: {cleanup}")
+                raise failure from cleanup
+            if attempt or not isinstance(failure, AttributeError):
                 raise
             time.sleep(4)
 

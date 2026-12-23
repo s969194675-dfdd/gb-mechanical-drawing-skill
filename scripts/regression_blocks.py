@@ -271,6 +271,9 @@ class TestBlocksParsing(unittest.TestCase):
             self.assertFalse((dest / "scripts" / "regression_blocks.py").exists())
             self.assertFalse((dest / "scripts" / "_synthetic_fixtures.py").exists())
             self.assertTrue(custom.is_file())
+            import validate_repo
+            self.assertTrue((dest / "references" / "fixtures").is_dir())
+            self.assertTrue(validate_repo.validate(dest)["passed"])
 
             un = install_skill.uninstall_skill(dest, repo_root=repo_root)
             self.assertEqual(un["status"], "REMOVED")

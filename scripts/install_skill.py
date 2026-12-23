@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import sys
@@ -226,6 +227,15 @@ def install_skill(
             dst = stage / rel
             dst.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(src, dst)
+            if rel == "README.md" and (minimal or not include_assets):
+                # Keep copied documentation honest without weakening the link checker.
+                text = dst.read_text(encoding="utf-8")
+                if not include_assets:
+                    text = re.sub(r"!\[([^\]]+)\]\(assets/[^)]+\)", r"\1（完整安装提供预览）", text)
+                if minimal:
+                    text = text.replace("_synthetic_fixtures.py", "合成回归生成器（完整版）")
+                    text = "> 精简安装保留训练数据。运行回归测试请使用完整安装。\n\n" + text
+                dst.write_text(text, encoding="utf-8", newline="\n")
             hashes[rel] = _sha256(dst)
         if not (stage / "SKILL.md").is_file():
             raise RuntimeError("Staging verification failed: SKILL.md missing.")
@@ -295,7 +305,7 @@ def main(argv: list[str] | None = None) -> int:
     where.add_argument("--dest", type=Path, help="Explicit installation directory")
     ap.add_argument("--project", type=Path, help="Project root (required for *-project targets)")
     ap.add_argument("--mode", choices=["copy", "symlink"], default="copy")
-    ap.add_argument("--minimal", action="store_true", help="Omit offline regression scripts, fixtures, and assets/")
+    ap.add_argument("--minimal", action="store_true", help="Omit regression scripts and synthetic generator; keep training JSON. Preview assets are off by default.")
     assets_grp = ap.add_mutually_exclusive_group()
     assets_grp.add_argument("--with-assets", action="store_true", help="Include assets/ preview images")
     assets_grp.add_argument("--no-assets", action="store_true", help="Exclude assets/ preview images")

@@ -1400,7 +1400,7 @@ class GBDrawing:
 
     # -------- GB/T 4458.6 Section Cutting Symbol --------
 
-    def section_cut(self, p_start, p_end, view_dir, letter: str, *, tangent=None):
+    def section_cut(self, p_start, p_end, view_dir, letter: str, *, tangent=None, end_tangent=None):
         """Use the local run direction for parallel offset planes, never the diagonal chord."""
         dx, dy = tangent if tangent is not None else (p_end[0]-p_start[0], p_end[1]-p_start[1])
         vx, vy = view_dir
@@ -1412,9 +1412,19 @@ class GBDrawing:
         if tangent is not None and abs(ux*vx + uy*vy) > 1e-8:
             raise ValueError("section tangent must be perpendicular to view direction")
 
+        # Preserve the handedness of the viewing arrow as the last plane turns.
+        if end_tangent is not None:
+            ex, ey = end_tangent
+            norm = math.hypot(ex, ey)
+            if tangent is None or not 0 < norm < math.inf:
+                raise ValueError("both section tangents required")
+            ex, ey = ex/norm, ey/norm
+            side = 1 if ux*vy-uy*vx > 0 else -1
         stroke = 4.5 if self.a4_compact else 5.5
         arr_len = 5.0 if self.a4_compact else 6.0
         for pt, sgn in ((p_start, -1.0), (p_end, 1.0)):
+            if sgn > 0 and end_tangent is not None:
+                ux, uy, vx, vy = ex, ey, -side*ey, side*ex
             p_out = (pt[0] + sgn * ux * stroke, pt[1] + sgn * uy * stroke)
             self.line(pt, p_out, "01_粗实线_轮廓")
             mid = ((pt[0] + p_out[0]) / 2.0, (pt[1] + p_out[1]) / 2.0)

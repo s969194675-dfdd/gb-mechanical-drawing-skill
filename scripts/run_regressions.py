@@ -8,7 +8,7 @@ import subprocess
 import sys
 
 HERE = Path(__file__).resolve().parent
-OCP = {"step", "feature", "production", "advanced"}
+OCP = {"step", "feature", "production", "advanced", "folded"}
 ALIASES = {"step-feature": "feature", "part-features": "features"}
 GROUPS = [
     "scan",
@@ -26,6 +26,7 @@ GROUPS = [
     "session",
     "production",
     "advanced",
+    "folded",
 ]
 
 
@@ -38,6 +39,8 @@ def main():
     ap.add_argument("--drawings", type=Path, help="Optional external sheet directory for release_gate")
     ap.add_argument("--manifest", type=Path, help="Optional external release manifest JSON for release_gate")
     args = ap.parse_args()
+    if not (HERE / "regression_scan.py").is_file():
+        ap.error("Regression tests are unavailable in a minimal installation. Use the full installation.")
     groups = (
         [ALIASES.get(args.only, args.only)]
         if args.only

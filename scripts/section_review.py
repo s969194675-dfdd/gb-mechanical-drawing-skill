@@ -25,10 +25,12 @@ def section_gate(dxf, parsed, *, caption, paper):
                     and not int(get_tag(tags, 60, 0)) and not int(get_tag(tags, 67, 0))):
                 labels.append((get_tag(tags, 1, ""), float(get_tag(tags, 40, 0))))
         ends = [h for text, h in labels if text == "A"]
-        titles = [(t, h) for t, h in labels if t in ("A—A", "A-A", "A–A")]
+        titles = [(t.replace(" ", ""), h) for t, h in labels
+                  if t.startswith(("A—A", "A-A", "A–A"))]
+        allowed = {"A—A", "A—A展开"} if caption == "combined" else {"A—A"}
         if len(ends) != 2 or any(h not in (2.5, 3.5) for h in ends):
             issues.append("expected two section letters A at 2.5 or 3.5 mm")
-        if len(titles) != 1 or titles[0] not in (("A—A", 3.5), ("A—A", 5.0)):
+        if len(titles) != 1 or titles[0][0] not in allowed or titles[0][1] not in (3.5, 5.0):
             issues.append("expected one section title A—A at 3.5 or 5 mm")
     return dict(ok=not issues, issues=issues, issues_count=len(issues))
 

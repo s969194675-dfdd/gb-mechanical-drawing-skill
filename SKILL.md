@@ -2,10 +2,10 @@
 name: gb-mechanical-drawing
 description: >-
   用 AutoCAD COM 绘制或复核 GB/T 机械零件图、装配图，检查 DWG/DXF/PDF 的尺寸、
-  剖视后缘、内螺纹基本小径、孔位、投影、明细栏、图幅及打印。支持三维可见边与二维轮廓完整性核对、螺纹、键槽、大装配简化、STEP 装配树、明细和遮挡复核、回转件、混合孔系、实体三视图、复杂断面、尺寸完整性和重复标注核对、选视图、多平面阶梯剖、局部剖、真实螺旋内螺纹、直径双箭头复核、受控修图、合成训练、单张复查和批量交付预检。
+  剖视后缘、内螺纹基本小径、孔位、投影、明细栏、图幅及打印。支持三维可见边与二维轮廓完整性核对、螺纹、键槽、大装配简化、STEP 装配树、明细和遮挡复核、回转件、混合孔系、实体三视图、复杂断面、尺寸完整性和重复标注核对、选视图、旋转剖、组合剖、多平面阶梯剖、任意边界局部剖、真实螺旋内螺纹、直径双箭头复核、受控修图、合成训练、单张复查和批量交付预检。
 ---
 
-# 机械制图与复核 v7.8.2
+# 机械制图与复核 v7.9.0
 
 先辨别任务，只读对应资料。用户问某条线的意义时，先定位图号、页码、视图和同一特征在其他视图中的表达，说明依据及可选画法。未经要求保留图纸。
 
@@ -17,7 +17,8 @@ description: >-
 
 - 先用 [实体投影与尺寸链](references/step_workflow.md) 分流。轴、混合孔、小装配进入 [特征提取](references/feature_workflow.md)。螺纹、键槽、大装配进入 [结构表达与概览](references/production_workflow.md)。
 - 选视图、阶梯剖、完整圆过心双箭头及新图修复用 [视图决策](references/view_decisions.md)。轴向孔和剖面后缘用 [截面与排布](references/sections_and_layout.md)，相贯、斜孔和遮挡用 [解析求交](references/oblique_and_visibility.md)。
-- 多个平行剖切面、局部剖边界或真实螺旋牙型用 [多平面剖视与螺旋实测](references/advanced_sections.md)。先核对剖切顺序和材料区域，真螺纹先测牙侧、螺距和旋向，再核对约定画法。孔板、标准轴套和真实螺纹须同时检查图面冲突、严格审计和几何结果。
+- 圆盘旋转剖、组合剖和自定义边界局部剖见[复杂剖视](references/folded_sections.md)。用 STEP 和同名 JSON 固定剖切角、偏移段或局部窗口，先验证几何，再实绘和回读。
+- 多个平行剖切面、双波浪线局部剖或真实螺旋牙型用 [多平面剖视与螺旋实测](references/advanced_sections.md)。先核对剖切顺序和材料区域，真螺纹先测牙侧、螺距和旋向，再核对约定画法。孔板、标准轴套和真实螺纹须同时检查图面冲突、严格审计和几何结果。
 
 ## ③ 成图审计与交付门禁
 
@@ -44,7 +45,7 @@ $s = if ($env:GB_SKILL_DIR) { $env:GB_SKILL_DIR } else { '<path-to-this-skill>' 
 $py = if ($env:GB_PYTHON) { $env:GB_PYTHON } else { 'python' }
 if ($env:GB_OCP_DIR) { $env:PYTHONPATH = $env:GB_OCP_DIR }
 
-# 离线自检回归（--no-ocp 跳过 step、step-feature、production、advanced 四组）
+# 离线自检回归（--no-ocp 跳过 step、step-feature、production、advanced、folded 五组）
 & $py -B "$s/scripts/run_regressions.py" --all
 # --only session 模拟 CAD 故障，--only blocks 测试 DXF 节识别，均可离线执行
 # --only part-features 复核通孔与特征，--only step-feature 复核 STEP 几何
@@ -87,6 +88,7 @@ PY="${GB_PYTHON:-python3}"
 | 完整圆直接标径双箭头核对 | `$s/scripts/direct_diameter.py <dxf> '[[cx,cy,d]]' --scale <k>` | 基础 |
 | STEP 三视图速览 / 特征分流 | `$s/scripts/step_atlas.py <step_dir> <out.pdf>` / `$s/scripts/feature_inventory.py <part.step>` | OCP |
 | 三维可见边与二维轮廓比对 | `$s/scripts/visible_edges.py <step> <dxf> --view <dir> --offset <x> <y> --scale <k>` | OCP |
+| 旋转剖 / 组合剖 / 自定义局部剖 | `$s/scripts/section_sheet.py <step> --check` 或 `--dxf <dxf> --native <receipt>` | OCP |
 | 阶梯剖 / 局部剖 / 螺旋内螺纹复核 | `$s/scripts/offset_review.py <step> --dxf <dxf>` / `$s/scripts/stage_review.py <job.json>` | OCP |
 | CAXA 字体状态检查与打开 | `$s/scripts/caxa_bridge.py status` / `$s/scripts/caxa_bridge.py open <dwg>` | Windows |
 | 全离线回归测试 | `$s/scripts/run_regressions.py --no-ocp`（启用 OCP 用 `--all`） | 基础 / OCP |

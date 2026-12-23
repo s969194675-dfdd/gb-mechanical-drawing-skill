@@ -133,7 +133,7 @@ def local_lines(table, ents, page, wave, offset, size):
                     printed.append(LineString([(p.x/ve.PT, (page.rect.height-p.y)/ve.PT)
                                                for p in points]))
         printed = ve._clip(printed, window)
-        if key == "wave":
+        if key == "wave" and desired:
             result["printed_wave"] = compare(desired, printed, tolerance=.14, min_gap=.15)
             result["wave_ink"] = ve.ink_check(page, desired, window)
             result["wave_ink"]["ok"] = not result["wave_ink"]["missed"]
@@ -148,7 +148,7 @@ def local_lines(table, ents, page, wave, offset, size):
                     and all(seg.length <= 3 for seg in printed)),
                 coverage=ratios, outside_mm=residual, ink=ticks)
         else:
-            require(not printed, "unexpected hidden lines")
+            require(not printed, f"unexpected {key} lines")
     return result
 
 def review(path, dxf, plan, offset=(78, 140), top=(78, 57), native=None):
