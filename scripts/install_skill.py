@@ -16,7 +16,7 @@ import tomllib
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SKILL_NAME = "gb-mechanical-drawing"
 MANIFEST_NAME = ".skill-install-manifest.json"
-TOP_FILES = ("SKILL.md", "README.md", "LICENSE", "requirements.txt", "pyproject.toml")
+TOP_FILES = ("SKILL.md", "README.md", "README_EN.md", "CHANGELOG.md", "LICENSE", "requirements.txt", "pyproject.toml")
 TOP_DIRS = ("references", "scripts", "examples")
 SKIP_NAMES = {"__pycache__", ".DS_Store", "Thumbs.db", ".git", ".github"}
 SKIP_SUFFIXES = {".pyc", ".pyo", ".bak", ".dwl", ".dwl2"}
