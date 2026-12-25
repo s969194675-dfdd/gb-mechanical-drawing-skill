@@ -203,7 +203,7 @@ class FalsePassAndAlignmentTests(unittest.TestCase):
             # 5) PDF SHX annotation vs cubic-Bezier circle contour (must catch true curve crossing
             #    without polluting SHX ink-bbox estimation on PyMuPDF 1.x or 2.x)
             s_hit = SheetBuilder("A4", "XY-B-02", title="曲线压字测试", scale="1:1")
-            s_hit.add_circle(100.0, 130.0, 3.0, OUTLINE)
+            s_hit.add_circle(99.0, 134.0, 4.0, OUTLINE)
             s_hit.add_linear_dim((108.0, 122.0), (108.0, 138.0), (96.0, 133.0), 16.0,
                                  angle_deg=90.0, shx_annot_text="16.00")
             f_hit = s_hit.save(root / "shx_curve_hit", with_dwg=False)
@@ -211,7 +211,7 @@ class FalsePassAndAlignmentTests(unittest.TestCase):
             self.assertTrue(any("Digit occlusion" in i and "16.00" in i for i in r_hit["issues"]), r_hit["issues"])
 
             s_ok = SheetBuilder("A4", "XY-B-03", title="曲线清净测试", scale="1:1")
-            s_ok.add_circle(100.0, 130.0, 3.0, OUTLINE)
+            s_ok.add_circle(99.0, 134.0, 4.0, OUTLINE)
             s_ok.add_linear_dim((108.0, 122.0), (108.0, 138.0), (80.0, 133.0), 16.0,
                                 angle_deg=90.0, shx_annot_text="16.00")
             f_ok = s_ok.save(root / "shx_curve_ok", with_dwg=False)
