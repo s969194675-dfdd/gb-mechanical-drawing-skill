@@ -39,6 +39,14 @@ Key capabilities:
 
 ---
 
+## v8.0.1 文档精简与规则统一
+
+本次为纯提示词与参考文档减脂重构（底层 `scripts/*.py` 代码与回归行为零变化）：
+
+1. **拆分历史排错归档**：将原 `references/gb_standards_and_pitfalls.md` 中的 53 条历史试绘排错案例迁入按需查阅的 [references/pitfalls_archive.md](references/pitfalls_archive.md)，原文件保留高密度国标速查表与 15 条核心红线，文件名保持不变以保证跨文档链接 100% 兼容。
+2. **消除三处内部规则冲突**：统一全文档字体与直径符口径（默认 `font_profile="gbt_shx"` 统一用 `%%c`，无 SHX 环境回退 `ttf_fangsong` + `{\fgdt;n}`）；明确区分 `sheet_normalize.py` 自动归一化对象与仍列入 `unhandled` 的剩余边界；明确区分自绘正式交付 PDF（推荐 AutoCAD OCG 分层）与第三方扁平 PDF 审图（自动回退 `stroke_style_fallback`）。
+3. **首屏瘦身与实战闭环**：精简 `SKILL.md`（新增“任务路由与禁读表”，合并重复命令块），并在 `references/authoring.md` 补齐 `hlr_dump.py` → `gb_cad_engine.py` 最小消费示例与两轮成图执行纪律，常规单零件出图默认必读上下文体积压降超 50%。
+
 ## v8.0.0 核心演进：中立预检架构、自动推断与通用 STEP 提取
 
 1. **语义角色映射与 `--profile auto` 自动推断（`drawing_profile.py`）**：审图链 8 大脚本统一面向 13 个规范语义角色工作，内置 `gb_skill`（默认，100% 向后兼容）、`solidworks`、`caxa`、`autocad_iso` 及自定义 `--map <profile.json>`；新增 **`--profile auto`** 不依赖图层名，按实体类型/线型（兼容 ByLayer 与 ByEntity）/线宽聚类与几何图框探测自动推断，低置信度诚实降级 `PARTIAL_AUTO_PROFILE`，绝不静默假通过。
@@ -87,7 +95,7 @@ python -B scripts/section_sheet.py scratch/trial79/N40.step --draw scratch/trial
 
 ```mermaid
 flowchart TD
-    A["SKILL.md（任务分流入口）"] --> B["references/（18 份专项文档 + 2 份参数示例 + 9 份测试样例）"]
+    A["SKILL.md（任务分流入口）"] --> B["references/（19 份专项文档 + 2 份参数示例 + 9 份测试样例）"]
     A --> N["适配与归一化层：drawing_profile.py / sheet_normalize.py（--profile auto / --map / Paper Space / INSERT / 放大图框 / 无OCG回退）"]
     N --> C["第一层：公共工具与中立二维审图（离线，无需 OCP）"]
     A --> D["第二层：解析几何 / 自动避让 / 题库训练（离线，无需 OCP）"]
@@ -237,7 +245,7 @@ gb-mechanical-drawing-skill/
 ├── .github/workflows/ci.yml # GitHub Actions CI（静态校验 + 双平台离线回归 + OCP 全量回归）
 ├── assets/                  # 离线合成示例截图（投影辅助线 / 红框总览 / 局部放大）
 ├── examples/                # 通用示例清单（批量复核 / 关键尺寸 / 装配可见性）
-├── references/              # 18 份专项文档 + 2 份参数示例 + fixtures/（9 份合成测试样例）
+├── references/              # 19 份专项文档 + 2 份参数示例 + fixtures/（9 份合成测试样例）
 └── scripts/                 # 116 个 Python 工具脚本与 18 组离线回归测试
 ```
 

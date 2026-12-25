@@ -37,7 +37,7 @@
     - Revision & sign-off zone (`10 + 10 + 12 + 18 + 16 + 16 = 82 mm` or standard `80 mm` sign-off grid: `标记/处数/分区/更改文件号/签名/年月日` + `设计/校对/审核/工艺/标准化/批准`)
     - Technical metadata zone (`50 mm`: `材料标记`, `阶段标记`, `重量`, `比例`, `共 X 张 / 第 X 张`, ISO 128-3 first-angle projection symbol)
     - Identification zone (`50 mm`: `单位/项目名称`, `图样名称`, `图样代号`)
-  - **100% Single `GB_FS` Long-FangSong Font (`WidthFactor = 0.707`)** — ZERO `Microsoft YaHei`, ZERO `TXT`, ZERO floating text outside the title block border!
+  - **100% Single `GB_FS` Long-FangSong Font** (default `gbt_shx`: `gbenor.shx` + `gbcbig.shx`, `WidthFactor = 0.70`; portable fallback `ttf_fangsong`: `FangSong`, `WidthFactor = 0.707`) — ZERO `Microsoft YaHei`, ZERO `TXT`, ZERO floating text outside the title block border!
 - **Standard Parts List / BOM (`明细栏`, `GB/T 10609.2-2009`)**:
   - Fixed total width **`180 mm`**, seated directly on top of the `180×56 mm` title block (exact flush left/right alignment). If too tall vertically, continue in an adjacent `180 mm` column immediately to the LEFT of the title block.
   - **Filled Bottom-Up**: Column header sits at the bottom right above the title block; Item `#1` starts immediately above the header and increments upward (`#1, #2, #3, ...`).
@@ -69,7 +69,7 @@ Unlike part drawings, an assembly drawing MUST NOT repeat every machining dimens
 1. **Gate 0 — Authority & Scope (`DELIVERABLE_SCOPE_IDENTITY`)**: Confirm exact authoritative 3D projection source (`projection_manifest.json`), active part drawing revision (e.g., `GB-P01`–`P12`), and paper/scale choice (`A0 1:5` or `A1 1:10`).
 2. **Gate 1 — Representation & Layer/Font Purity (`GBT_CHINESE_TEXT_RENDER` / `GBT_TITLE_BLOCK_LAYOUT`)**:
    - **Zero entities on Layer `0`** (including `INSERT` view blocks — place view blocks on `01_粗实线_轮廓` and enforce strict **2∶1** `0.50 / 0.25 mm` lineweights!).
-   - **Single `GB_FS` Long-FangSong font (`WidthFactor = 0.707`)**, standard GB/T heights (`{3.5, 5.0, 7.0, 10.0}` on A0/A1), `%%c` for diameter (zero Latin `Ø`), ASCII `-`.
+   - **Single `GB_FS` Long-FangSong font** (default `gbt_shx` `WidthFactor = 0.70`, `%%c` in both `DIMENSION` and `MTEXT`; portable fallback `ttf_fangsong` `0.707` + `{\fgdt;n}`), standard GB/T heights (`{3.5, 5.0, 7.0, 10.0}` on A0/A1), zero Latin `Ø`, ASCII `-`.
 3. **Gate 2 — View Source & Projection Consistency (`VIEW_SOURCE_CONSISTENCY` / `GBT_PROJECTION_METHOD`)**:
    - Front, Top, Left views originate from the exact same authoritative 3D CAD projection set, scaled identically (`1:5` or `1:10`), strictly aligned in First-Angle projection, matching the ISO first-angle symbol in the title block.
 4. **Gate 3 — Balloon & BOM Parity (`GB/T 4458.2-2003` / `GB/T 10609.2-2009`)**:

@@ -2,7 +2,7 @@
 
 ## 怎样选入口
 
-- 拿到项目 DXF 与同名打印 PDF，先用 [sheet_scan.py](../scripts/sheet_scan.py) 识别图号（支持多段图号如 `AB-C-01`）、纸张、图框、标题栏、明细栏和候选视图区。默认 `--profile gb_skill` 对应本引擎 13 层；第三方图纸可用 `--profile auto`（不依赖图层名，按实体类型/线型/线宽与图框几何自动推断，低置信度降级 `PARTIAL_AUTO_PROFILE`）、预置 `solidworks|caxa|autocad_iso` 或 `--map <profile.json>` 映射至 13 个规范语义角色（见 [drawing_profile.py](../scripts/drawing_profile.py)）。支持无 OCG 分层 PDF 显式回退（`pdf_mode: "stroke_style_fallback"`）及 [sheet_normalize.py](../scripts/sheet_normalize.py) 自动归一化 Paper Space+`VIEWPORT`、嵌套 `INSERT` 与放大图框。未命中实体的角色显式列于 `unaudited_roles`，绝不静默通过。纯 PDF 或扫描件另行处理。
+- 拿到项目 DXF 与同名打印 PDF，先用 [sheet_scan.py](../scripts/sheet_scan.py) 识别图号（支持多段图号如 `AB-C-01`）、纸张、图框、标题栏、明细栏和候选视图区。默认 `--profile gb_skill` 对应本引擎 13 层；第三方图纸可用 `--profile auto`（不依赖图层名，按实体类型/线型/线宽与图框几何自动推断，低置信度降级 `PARTIAL_AUTO_PROFILE`）、预置 `solidworks|caxa|autocad_iso` 或 `--map <profile.json>` 映射至 13 个规范语义角色（见 [drawing_profile.py](../scripts/drawing_profile.py)）。自绘正式交付 PDF 推荐由 AutoCAD `DWG To PDF.pc3` 保留 OCG 分层；审核第三方无 OCG 扁平 PDF 时自动切入显式回退（`pdf_mode: "stroke_style_fallback"`）。第三方结构由 [sheet_normalize.py](../scripts/sheet_normalize.py) 自动归一化（详见下方“归一化范围与剩余边界”）。未命中实体的角色显式列于 `unaudited_roles`，绝不静默通过。纯扫描件另行处理。
 - 执行已有版本的交付核对，继续用 [原发布预检](release_preflight.md)（同样支持 `--profile`/`--map`）。全图几何扫描不替代引线归属与人工目检。
 - 改图前用 `--layout` 读取候选视图框和既有文字区，确认后再送入 [联合排布](native_sheet.md)。`render_inspection.py --findings` 使用 `utf-8-sig` 原生兼容 PowerShell 5.1 UTF-8 BOM。
 
@@ -41,7 +41,9 @@ $newHtml 指向一个不存在的 HTML 文件。非零退出也可能已正常�
 
 按纸面左下角坐标定位。文字和栏区检查默认内缩 0.15 mm，是项目诊断阈值。调用[几何内核](../scripts/collision_index.py)可调整。点划线、虚线按完整路径检查，线宽与实际笔画间隙须对照打印局部。PDF 核对图幅和标题栏图号，报告截取关闭批注的实际打印局部，不据此宣称逐笔画一致。
 
-- 解析模型空间 MTEXT、直线、圆、圆弧、直段轻量多段线、直角或角度尺寸的匿名块图形、项目中无旋转单层插入块及普通非有理样条。标题栏投影符号必须满足同心圆和中心线关系才排除。尺寸界线允许正常交叉，仍检查压字与越界。填充内部线、实心箭头三角形、表格模板边线等不参加全部两两检测。隐藏或图纸空间实体、不支持的线型及部分块会列入 unhandled。复杂块基点、嵌套、外部参照、任意字体样式和实体可见性需另查。
+- **归一化范围与剩余边界**：
+  - **已由 `sheet_normalize.py` 自动归一化处理**：Paper Space（`67=1`）+ `VIEWPORT` 视口拼接与裁剪、递归嵌套 `INSERT` 块展开（含平移/旋转/镜像/缩放/阵列/块基点/层-0 与 `BYBLOCK` 继承）以及 Model Space 放大/平移图框归一化至 1∶1 纸面 mm，归一化后与模型空间 `MTEXT`、直线、圆、圆弧、直段轻量多段线、直角或角度尺寸匿名块及普通非有理样条一同进入检测。标题栏投影符号须满足同心圆与中心线关系才排除；尺寸界线允许正常交叉，仍查压字与越界；填充内部线、实心箭头三角形、表格模板边线不参加全部两两检测。
+  - **归一化后仍列入 `unhandled` 或需另查的剩余边界**：外部参照（XREF）、隐藏/冻结图层及显式不可见实体、未支持线型、带凸度（bulge）多段线或无法展开的特殊块，以及任意自定义字体样式。
 - 原生文字范围可用时优先提供可信回执。每个 sheets 项包含 code（如 N06）、readonly_reopen、sha256 文件名映射和 labels 句柄映射。labels 为打开原生图后对模型空间 AcDbMText 调用 GetBoundingBox 得到的 [左,下,右,上]。要求 DWG、DXF、PDF 指纹和文字句柄集合均匹配。匿名尺寸块内文字仍按 SHX 估算。没有回执时按实际附着点、旋转、叠排上下偏差和转义字符估计范围，单独复核临界位置。
 - 空间索引减少远隔对象比较。视图框由粗实线轮廓邻接和嵌套关系估计。首选单图复查，复查通过后再整批扫描。遗漏或错分视图的风险在局部图、断开视图和分离细节处更高。
 
