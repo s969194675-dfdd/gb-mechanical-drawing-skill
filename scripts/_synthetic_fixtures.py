@@ -347,11 +347,12 @@ class SheetBuilder:
             tags.extend(extra_tags)
         h = self._emit_dxf("DIMENSION", tags, handle=handle)
         if shx_annot_text is not None:
-            # Place a visible ink stroke + Square annotation representing AutoCAD SHX text
+            # Place visible glyph-scale ink strokes + Square annotation representing AutoCAD SHX text
             ax = loc[0] - 4.0
             ay = loc[1]
             r = fitz.Rect(ax * MM, (self.h - ay - 4.0) * MM, (ax + 8.0) * MM, (self.h - ay + 2.0) * MM)
-            self.page.draw_line((r.x0 + 2, r.y0 + 3), (r.x1 - 2, r.y1 - 3), color=(0, 0, 0), width=1.0)
+            self.page.draw_line((r.x0 + 4, r.y0 + 4), (r.x1 - 4, r.y1 - 4), color=(0, 0, 0), width=1.0)
+            self.page.draw_line((r.x0 + 4, r.y1 - 4), (r.x0 + 9, r.y0 + 4), color=(0, 0, 0), width=1.0)
             note = self.page.add_rect_annot(r)
             note.set_info(content=shx_annot_text)
             note.update()
@@ -651,7 +652,7 @@ def _build_p02_sheet(drawings_dir: Path) -> tuple[dict, dict, dict]:
     s.add_linear_dim((pu, pv), (pu + 30.0 * psc, pv), (pu + 30.0, pv - 12.0), 60.0, handle="330")
     s.add_linear_dim((pu, pv), (pu, pv + 10.0 * psc), (pu - 10.0, pv + 10.0), 20.0, angle_deg=90.0, handle="3C0")
     s.add_linear_dim(
-        (68.0, 120.49), (68.0, 135.51), (56.0, 128.0), 15.02,
+        (68.0, 120.49), (68.0, 135.51), (40.0, 128.0), 15.02,
         angle_deg=90.0,
         override=r"%%c<>{\H0.714x;\S+0.02^ 0;}",
         handle="3EC",

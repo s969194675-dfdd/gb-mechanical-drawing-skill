@@ -312,6 +312,9 @@ def _audit_print(ents, expected_paper, issues, mode, pdf_doc, profile: dp.Drawin
     pt2mm = 25.4 / 72.0
     pdf_segs = []
     pdf_curve_pts = []
+    pdf_curve_obstacles: list[
+        tuple[tuple[float, float, float, float], list[tuple[tuple[float, float], tuple[float, float]]]]
+    ] = []
     for dr in page.get_drawings():
         for it in dr["items"]:
             if it[0] == "l":
@@ -323,10 +326,11 @@ def _audit_print(ents, expected_paper, issues, mode, pdf_doc, profile: dp.Drawin
                     )
                 )
             elif it[0] == "c":
-                # Cubic Bezier curve: record endpoints for SHX glyph bbox, and sample large
-                # geometry arcs/circles into obstacle segments so curved contours are never missed.
+                # Keep large geometric Bezier curves (arcs/circles) separate from raw glyph strokes:
+                # small curves feed SHX glyph-bbox estimation; large curves are tested as full-curve
+                # obstacles so tessellated micro-chords neither pollute glyph bboxes nor evade
+                # external-crosser checks.
                 cpts = [(q.x * pt2mm, (H_pt - q.y) * pt2mm) for q in it[1:5]]
-                pdf_curve_pts.append((cpts[0], cpts[3]))
                 chord = math.hypot(cpts[3][0] - cpts[0][0], cpts[3][1] - cpts[0][1])
                 ctrl_span = max(
                     math.hypot(cpts[1][0] - cpts[0][0], cpts[1][1] - cpts[0][1]),
@@ -334,8 +338,13 @@ def _audit_print(ents, expected_paper, issues, mode, pdf_doc, profile: dp.Drawin
                 )
                 if max(chord, ctrl_span) >= 2.0:
                     spts = _sample_cubic_bezier(*cpts, steps=16)
-                    for ii in range(len(spts) - 1):
-                        pdf_segs.append((spts[ii], spts[ii + 1]))
+                    sxs = [p[0] for p in spts]
+                    sys_ = [p[1] for p in spts]
+                    cbbox = (min(sxs), min(sys_), max(sxs), max(sys_))
+                    csegs = [(spts[ii], spts[ii + 1]) for ii in range(len(spts) - 1)]
+                    pdf_curve_obstacles.append((cbbox, csegs))
+                else:
+                    pdf_curve_pts.append((cpts[0], cpts[3]))
             elif it[0] == "re":
                 rr = it[1]
                 rpts = [
@@ -364,6 +373,11 @@ def _audit_print(ents, expected_paper, issues, mode, pdf_doc, profile: dp.Drawin
         a_in = px0 <= sa[0] <= px1 and py0 <= sa[1] <= py1
         b_in = px0 <= sb[0] <= px1 and py0 <= sb[1] <= py1
         return not (a_in and b_in)
+
+    def _curve_is_external_crosser(cbbox, sx0, sy0, sx1, sy1, pad: float = 0.8) -> bool:
+        """True if a sampled Bezier curve extends outside the padded text bbox."""
+        cx0, cy0, cx1, cy1 = cbbox
+        return not (cx0 >= sx0 - pad and cx1 <= sx1 + pad and cy0 >= sy0 - pad and cy1 <= sy1 + pad)
 
     pdf_digit_spans = []
     pdf_text_items_audited = 0
@@ -394,9 +408,15 @@ def _audit_print(ents, expected_paper, issues, mode, pdf_doc, profile: dp.Drawin
         pdf_text_items_audited += 1
         if is_digit_span:
             pdf_digit_spans.append((stxt, sx0, sy0, sx1, sy1))
+        kind_lbl = (
+            "Digit occlusion (GB/T 4458.4 4.4.4)"
+            if is_digit_span
+            else "Datum/view letter occlusion (GB/T 1182-2018)"
+        )
         if is_oblique and obb_info is not None:
             ox, oy, ux, uy, vx, vy, obb = obb_info
             if obb[0] < obb[2] and obb[1] < obb[3]:
+                hit = False
                 for sa, sb in pdf_segs:
                     if is_shx_vec and not _seg_is_external_crosser(sa, sb, sx0, sy0, sx1, sy1):
                         continue
@@ -409,36 +429,63 @@ def _audit_print(ents, expected_paper, issues, mode, pdf_doc, profile: dp.Drawin
                         (sb[0] - ox) * vx + (sb[1] - oy) * vy,
                     )
                     if _seg_hits_box(la, lb, obb):
-                        kind_lbl = (
-                            "Digit occlusion (GB/T 4458.4 4.4.4)"
-                            if is_digit_span
-                            else "Datum/view letter occlusion (GB/T 1182-2018)"
-                        )
-                        issues.append(
-                            f"{kind_lbl}: Line crosses '{stxt}' at ({sx0:.1f},{sy0:.1f})-({sx1:.1f},{sy1:.1f})!"
-                        )
-                        pdf_occlusion_hits.append((stxt, cx, cy))
+                        hit = True
                         break
+                if not hit:
+                    for cbbox, csegs in pdf_curve_obstacles:
+                        if is_shx_vec and not _curve_is_external_crosser(cbbox, sx0, sy0, sx1, sy1):
+                            continue
+                        for sa, sb in csegs:
+                            la = (
+                                (sa[0] - ox) * ux + (sa[1] - oy) * uy,
+                                (sa[0] - ox) * vx + (sa[1] - oy) * vy,
+                            )
+                            lb = (
+                                (sb[0] - ox) * ux + (sb[1] - oy) * uy,
+                                (sb[0] - ox) * vx + (sb[1] - oy) * vy,
+                            )
+                            if _seg_hits_box(la, lb, obb):
+                                hit = True
+                                break
+                        if hit:
+                            break
+                if hit:
+                    issues.append(
+                        f"{kind_lbl}: Line crosses '{stxt}' at ({sx0:.1f},{sy0:.1f})-({sx1:.1f},{sy1:.1f})!"
+                    )
+                    pdf_occlusion_hits.append((stxt, cx, cy))
             return
         sw, sh = sx1 - sx0, sy1 - sy0
         ins_x = min(0.55, sw * 0.22)
         ins_y = min(0.55, sh * 0.22) if is_digit_span else min(0.85, sh * 0.26)
         inner = (sx0 + ins_x, sy0 + ins_y, sx1 - ins_x, sy1 - ins_y)
         if inner[0] < inner[2] and inner[1] < inner[3]:
+            hit = False
             for sa, sb in pdf_segs:
                 if is_shx_vec and not _seg_is_external_crosser(sa, sb, sx0, sy0, sx1, sy1):
                     continue
                 if _seg_hits_box(sa, sb, inner):
-                    kind_lbl = (
-                        "Digit occlusion (GB/T 4458.4 4.4.4)"
-                        if is_digit_span
-                        else "Datum/view letter occlusion (GB/T 1182-2018)"
-                    )
-                    issues.append(
-                        f"{kind_lbl}: Line crosses '{stxt}' at ({sx0:.1f},{sy0:.1f})-({sx1:.1f},{sy1:.1f})!"
-                    )
-                    pdf_occlusion_hits.append((stxt, cx, cy))
+                    hit = True
                     break
+            if not hit:
+                for cbbox, csegs in pdf_curve_obstacles:
+                    if (
+                        cbbox[2] < inner[0]
+                        or cbbox[0] > inner[2]
+                        or cbbox[3] < inner[1]
+                        or cbbox[1] > inner[3]
+                    ):
+                        continue
+                    if is_shx_vec and not _curve_is_external_crosser(cbbox, sx0, sy0, sx1, sy1):
+                        continue
+                    if any(_seg_hits_box(sa, sb, inner) for sa, sb in csegs):
+                        hit = True
+                        break
+            if hit:
+                issues.append(
+                    f"{kind_lbl}: Line crosses '{stxt}' at ({sx0:.1f},{sy0:.1f})-({sx1:.1f},{sy1:.1f})!"
+                )
+                pdf_occlusion_hits.append((stxt, cx, cy))
 
     # Source 1: Embedded PDF text blocks (TTF fonts & AutoCAD PDFSHX=2 invisible searchable SHX text!)
     for blk in page.get_text("dict")["blocks"]:
