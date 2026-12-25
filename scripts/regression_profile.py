@@ -7,7 +7,7 @@ import math
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 from _synthetic_fixtures import (
     SheetBuilder,
@@ -414,7 +414,7 @@ class EngineLayoutAndRenderTests(unittest.TestCase):
         app.Documents.Add.return_value = doc
         app.GetAcadState.return_value.IsQuiescent = True
 
-        with tempfile.TemporaryDirectory() as td:
+        with tempfile.TemporaryDirectory() as td, patch.object(eng, "P2", side_effect=lambda pts: pts):
             d = eng.GBDrawing(app, paper="A3")
             self.assertEqual(vars_store["PDFSHX"], 2)
             # Argument type guards (ISS-012)
