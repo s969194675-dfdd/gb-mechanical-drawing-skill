@@ -27,11 +27,14 @@ from collections import Counter
 from pathlib import Path
 
 from drawing_io import (
+    blocks as parse_blocks,
     get_tag as get_tag,
     iter_pairs as iter_pairs,
     parse_dxf as parse_dxf,
     open_pdf,
 )
+import drawing_profile as dp
+import sheet_normalize as sn
 from typing import NamedTuple
 
 GB_HEIGHTS = {2.5, 3.5, 5.0, 7.0, 10.0, 14.0, 20.0}
@@ -46,10 +49,7 @@ PAPER_DIMS = {
 }
 
 BANNED_PATTERNS = [
-    r"^主视图?$",
-    r"^俯视图?$",
-    r"^左视图?$",
-    r"^右视图?$",
+    r"^(?:主|俯|左|右)视图?(?:\s*[\(（][^\)）]*[\)）])?$",
     r"坐标原点",
     r"与\s*P\d+\s*配装",
     r"静态关门",
@@ -213,9 +213,23 @@ class _PrintFacts(NamedTuple):
     eff_mode: str
     bom_top_y: float
     pdf_text_items_audited: int
+    tech_exclude_boxes: tuple[tuple[float, float, float, float], ...]
+    pdf_occlusion_hits: tuple[tuple[str, float, float], ...]
+    pdf_mode: str
 
 
-def _audit_print(ents, expected_paper, issues, mode, pdf_doc):
+def _sample_cubic_bezier(p0, p1, p2, p3, steps: int = 16):
+    pts = []
+    for i in range(steps + 1):
+        t = i / steps
+        u = 1.0 - t
+        x = u**3 * p0[0] + 3 * u * u * t * p1[0] + 3 * u * t * t * p2[0] + t**3 * p3[0]
+        y = u**3 * p0[1] + 3 * u * u * t * p1[1] + 3 * u * t * t * p2[1] + t**3 * p3[1]
+        pts.append((x, y))
+    return pts
+
+
+def _audit_print(ents, expected_paper, issues, mode, pdf_doc, profile: dp.DrawingProfile):
     if len(pdf_doc) == 0:
         issues.append("PDF has 0 pages; expected a single-page sheet!")
         paper = "A4" if expected_paper == "auto" else expected_paper
@@ -225,7 +239,7 @@ def _audit_print(ents, expected_paper, issues, mode, pdf_doc):
         tb_y1 = margin_c + (32.0 if is_a4 else 56.0)
         eff_mode = "part" if mode == "auto" else mode
         return _PrintFacts(
-            0.0, 0.0, paper, pw, ph, margin_a, margin_c, is_a4, tb_x0, tb_y1, eff_mode, tb_y1, 0
+            0.0, 0.0, paper, pw, ph, margin_a, margin_c, is_a4, tb_x0, tb_y1, eff_mode, tb_y1, 0, (), (), "no_page"
         )
     if len(pdf_doc) > 1:
         issues.append(f"PDF must be a single-page sheet, got {len(pdf_doc)} pages!")
@@ -251,20 +265,21 @@ def _audit_print(ents, expected_paper, issues, mode, pdf_doc):
 
     pw, ph, margin_a, margin_c = PAPER_DIMS[paper]
     is_a4 = paper in ("A4", "A4V")
-    tb_x0 = pw - margin_c - 180.0
+    tb_w = float(profile.titleblock.get("width_mm", 180.0))
+    tb_x0 = pw - margin_c - tb_w
     tb_y0 = margin_c
-    tb_h = 32.0 if is_a4 else 56.0
+    tb_h = float(profile.titleblock.get("a4_height_mm", 32.0) if is_a4 else profile.titleblock.get("height_mm", 56.0))
     tb_y1 = tb_y0 + tb_h
 
     # Auto-detect part vs assembly mode (ignore invisible/paperspace entities)
     visible_ents = [e for e in ents if not _is_hidden_or_paperspace(e["tags"])]
-    has_balloons = any(get_tag(e["tags"], 8, "0") == "13_装配序号" for e in visible_ents)
+    has_balloons = any(profile.entity_has_role(e, "balloon") for e in visible_ents)
     eff_mode = ("assembly" if has_balloons else "part") if mode == "auto" else mode
 
-    # Pre-scan BOM top Y (thick vertical border on 11_图框与标题栏_粗 at x == tb_x0 above tb_y1)
+    # Pre-scan BOM top Y (thick vertical border on frame_thick role at x == tb_x0 above tb_y1)
     bom_top_y = tb_y1
     for e in visible_ents:
-        if e["kind"] == "LINE" and get_tag(e["tags"], 8, "") == "11_图框与标题栏_粗":
+        if e["kind"] == "LINE" and profile.entity_has_role(e, "frame_thick"):
             x1 = _parse_float(get_tag(e["tags"], 10, 0), 0.0)
             y1 = _parse_float(get_tag(e["tags"], 20, 0), 0.0)
             x2 = _parse_float(get_tag(e["tags"], 11, 0), 0.0)
@@ -274,19 +289,22 @@ def _audit_print(ents, expected_paper, issues, mode, pdf_doc):
             if abs(x1 - tb_x0) < 0.5 and abs(x2 - tb_x0) < 0.5 and max(y1, y2) > tb_y1 + 5.0:
                 bom_top_y = max(bom_top_y, y1, y2)
 
-    # Pre-scan Technical Notes bounding region (MTEXT starting with "技术要求" or "1.")
+    # Pre-scan Technical Notes bounding region (MTEXT/TEXT starting with "技术要求" or "1.")
     tech_exclude_boxes: list[tuple[float, float, float, float]] = []
     for e in visible_ents:
-        if e["kind"] in ("MTEXT", "TEXT") and get_tag(e["tags"], 8, "") == "10_文字与技术要求":
+        if e["kind"] in ("MTEXT", "TEXT") and profile.entity_has_role(e, "text_notes"):
             raw = "".join(v for c, v in e["tags"] if c in (3, 1))
             if "技术要求" in raw or ("1." in raw and ("\\P" in raw or "GB/T" in raw)):
                 tx = _parse_float(get_tag(e["tags"], 10, 0), 0.0)
                 ty = _parse_float(get_tag(e["tags"], 20, 0), 0.0)
+                th = _parse_float(get_tag(e["tags"], 40, 3.5), 3.5) or 3.5
                 w_box = _parse_float(get_tag(e["tags"], 41, 0), 0.0) or 90.0
                 if None in (tx, ty):
                     continue
+                n_lines = max(1, raw.count("\\P") + 1)
+                h_est = min(65.0, max(12.0, n_lines * th * 1.9 + 6.0))
                 tech_exclude_boxes.append(
-                    (tx - 2.0, max(margin_c, ty - 65.0), tx + w_box + 5.0, ty + 8.0)
+                    (tx - 2.0, max(margin_c, ty - h_est), tx + w_box + 5.0, ty + max(6.0, th * 1.8))
                 )
 
     # 1b. PDF Vector Digit-Occlusion & Text-Overlap Audit (GB/T 4458.4 Clause 4.4.4!)
@@ -305,11 +323,19 @@ def _audit_print(ents, expected_paper, issues, mode, pdf_doc):
                     )
                 )
             elif it[0] == "c":
-                # Cubic Bezier curve (used by SHX curved glyphs like 0, 6, 8, 9, φ): record start/end pts for ink bbox
-                p0, p3 = it[1], it[4]
-                pdf_curve_pts.append(
-                    ((p0.x * pt2mm, (H_pt - p0.y) * pt2mm), (p3.x * pt2mm, (H_pt - p3.y) * pt2mm))
+                # Cubic Bezier curve: record endpoints for SHX glyph bbox, and sample large
+                # geometry arcs/circles into obstacle segments so curved contours are never missed.
+                cpts = [(q.x * pt2mm, (H_pt - q.y) * pt2mm) for q in it[1:5]]
+                pdf_curve_pts.append((cpts[0], cpts[3]))
+                chord = math.hypot(cpts[3][0] - cpts[0][0], cpts[3][1] - cpts[0][1])
+                ctrl_span = max(
+                    math.hypot(cpts[1][0] - cpts[0][0], cpts[1][1] - cpts[0][1]),
+                    math.hypot(cpts[2][0] - cpts[3][0], cpts[2][1] - cpts[3][1]),
                 )
+                if max(chord, ctrl_span) >= 2.0:
+                    spts = _sample_cubic_bezier(*cpts, steps=16)
+                    for ii in range(len(spts) - 1):
+                        pdf_segs.append((spts[ii], spts[ii + 1]))
             elif it[0] == "re":
                 rr = it[1]
                 rpts = [
@@ -342,6 +368,7 @@ def _audit_print(ents, expected_paper, issues, mode, pdf_doc):
     pdf_digit_spans = []
     pdf_text_items_audited = 0
     seen_pdf_boxes: list[tuple[float, float]] = []
+    pdf_occlusion_hits: list[tuple[str, float, float]] = []
 
     def _audit_pdf_span(
         stxt: str,
@@ -390,6 +417,7 @@ def _audit_print(ents, expected_paper, issues, mode, pdf_doc):
                         issues.append(
                             f"{kind_lbl}: Line crosses '{stxt}' at ({sx0:.1f},{sy0:.1f})-({sx1:.1f},{sy1:.1f})!"
                         )
+                        pdf_occlusion_hits.append((stxt, cx, cy))
                         break
             return
         sw, sh = sx1 - sx0, sy1 - sy0
@@ -409,6 +437,7 @@ def _audit_print(ents, expected_paper, issues, mode, pdf_doc):
                     issues.append(
                         f"{kind_lbl}: Line crosses '{stxt}' at ({sx0:.1f},{sy0:.1f})-({sx1:.1f},{sy1:.1f})!"
                     )
+                    pdf_occlusion_hits.append((stxt, cx, cy))
                     break
 
     # Source 1: Embedded PDF text blocks (TTF fonts & AutoCAD PDFSHX=2 invisible searchable SHX text!)
@@ -434,10 +463,12 @@ def _audit_print(ents, expected_paper, issues, mode, pdf_doc):
                     tw_mm = max(th_mm * 0.6, math.hypot(sx1 - sx0, sy1 - sy0) - th_mm * 0.8)
                     obb = (0.55, 0.55, max(0.6, tw_mm - 0.55), max(0.6, th_mm * 0.78 - 0.35))
                     obb_info = (ox, oy, ux, uy, vx, vy, obb)
-                # Detect invisible SHX text (PDFSHX=2 uses rendering mode 3 / SHX strokes in pdf_segs)
+                # Detect invisible SHX text (PDFSHX=2 uses rendering mode 3 / alpha==0 over SHX strokes in pdf_segs)
                 is_shx_span = (
-                    sp.get("flags", 0) == 0 and "shx" in str(sp.get("font", "")).lower()
-                ) or ("acad" in str(sp.get("font", "")).lower())
+                    sp.get("alpha", 255) == 0
+                    or (sp.get("flags", 0) == 0 and "shx" in str(sp.get("font", "")).lower())
+                    or ("acad" in str(sp.get("font", "")).lower())
+                )
                 _audit_pdf_span(
                     stxt,
                     sx0,
@@ -501,6 +532,7 @@ def _audit_print(ents, expected_paper, issues, mode, pdf_doc):
                 issues.append(
                     f"Text overlap: '{t1}' overlaps '{t2}' at ({ox0:.1f},{oy0:.1f})-({ox1:.1f},{oy1:.1f})!"
                 )
+    pdf_mode = dp.pdf_inspect_mode(page)
     return _PrintFacts(
         w_mm,
         h_mm,
@@ -515,12 +547,16 @@ def _audit_print(ents, expected_paper, issues, mode, pdf_doc):
         eff_mode,
         bom_top_y,
         pdf_text_items_audited,
+        tuple(tech_exclude_boxes),
+        tuple(pdf_occlusion_hits),
+        pdf_mode,
     )
 
 
 def _check_datum_and_style(
     bad_heights,
     bad_lw_layers,
+    bad_text_styles,
     banned_hits,
     border_overflows,
     cn_under_min,
@@ -529,6 +565,7 @@ def _check_datum_and_style(
     gdt_lines,
     is_a4,
     issues,
+    profile: dp.DrawingProfile,
     tables,
     tb_bom_invasions,
     weld_hits,
@@ -570,17 +607,23 @@ def _check_datum_and_style(
                 "wf": round(wf, 3) if wf is not None else None,
                 "xdata": [v for c, v in t if c == 1000],
             }
-            if wf is None:
-                issues.append("Malformed/non-finite GB_FS WidthFactor (group 41)!")
-            elif not (0.685 <= wf <= 0.722):
-                issues.append(
-                    f"GB/T 14691-1993: GB_FS WidthFactor={wf:.3f} outside long-FangSong range [0.70, 0.707]!"
-                )
+            if profile.strict_gb_style:
+                if wf is None:
+                    issues.append("Malformed/non-finite GB_FS WidthFactor (group 41)!")
+                elif not (0.685 <= wf <= 0.722):
+                    issues.append(
+                        f"GB/T 14691-1993: GB_FS WidthFactor={wf:.3f} outside long-FangSong range [0.70, 0.707]!"
+                    )
 
-    if explicit_lw_count > 0:
+    if bad_text_styles:
+        for st, cnt in sorted(bad_text_styles.items()):
+            lbl = "Non-GB_FS text style used" if profile.strict_gb_style else "Disallowed text style used"
+            suffix = f" ({cnt} entities)" if cnt > 1 else ""
+            issues.append(f"{lbl}: {st}{suffix}")
+    if explicit_lw_count > 0 and profile.strict_2to1_lineweight:
         issues.append(f"Found {explicit_lw_count} entities with explicit non-ByLayer lineweight!")
-    if bad_lw_layers:
-        issues.append(f"Non-2:1 lineweight layers used: {bad_lw_layers}")
+    if bad_lw_layers and profile.strict_2to1_lineweight:
+        issues.append(f"Non-2:1 lineweight layers used: {sorted(bad_lw_layers)}")
     if bad_heights:
         issues.append(f"Non-GB text heights found: {dict(bad_heights)}")
     if cn_under_min:
@@ -613,6 +656,7 @@ def _check_contour_ends(
     thick_open_poly_ends,
     thick_poly_segs,
     thin_break_segs,
+    contour_label: str = "01_粗实线_轮廓",
 ):
     # Topology Check 1: Dangling thick-outline endpoints / protruding contour stubs on 01_粗实线_轮廓 (LINE + open LWPOLYLINE)
     def _min_contour_dist(
@@ -662,14 +706,14 @@ def _check_contour_ends(
             min_d = _min_contour_dist(ep, skip_line_idx=idx)
             if min_d > 0.25:
                 issues.append(
-                    f"Contour overshoot/dangling stub on 01_粗实线_轮廓: free endpoint ({ep[0]:.2f}, {ep[1]:.2f}) "
+                    f"Contour overshoot/dangling stub on {contour_label}: free endpoint ({ep[0]:.2f}, {ep[1]:.2f}) "
                     f"is {min_d:.2f} mm away from any mating contour (use line_circle_y / tangent_to_circle)!"
                 )
     for ep, poly_seg_idx in thick_open_poly_ends:
         min_d = _min_contour_dist(ep, skip_poly_idx=poly_seg_idx)
         if min_d > 0.25:
             issues.append(
-                f"Open polyline dangling stub on 01_粗实线_轮廓: free endpoint ({ep[0]:.2f}, {ep[1]:.2f}) "
+                f"Open polyline dangling stub on {contour_label}: free endpoint ({ep[0]:.2f}, {ep[1]:.2f}) "
                 f"is {min_d:.2f} mm away from any mating contour!"
             )
 
@@ -705,12 +749,63 @@ def _check_view_alignment(issues, thick_bboxes):
                 remaining.append(vc)
         remaining.append(merged)
         view_clusters = remaining
-    # Keep substantial view clusters (>= 25 mm span in at least one axis)
-    views = [
-        tuple(round(v, 2) for v in vc)
-        for vc in view_clusters
-        if max(vc[2] - vc[0], vc[3] - vc[1]) >= 25.0
-    ]
+    # Absorb small detached section islands (e.g. cut apart by a through-hole) into their
+    # unique neighboring substantial view when lying strictly inside its orthographic band.
+    substantial = [list(vc) for vc in view_clusters if max(vc[2] - vc[0], vc[3] - vc[1]) >= 25.0]
+    islands = [vc for vc in view_clusters if 2.0 <= max(vc[2] - vc[0], vc[3] - vc[1]) < 25.0]
+    for _ in range(3):
+        changed = False
+        remaining_islands = []
+        for isl in islands:
+            ix0, iy0, ix1, iy1 = isl
+            best_idx = None
+            best_gap = 22.0
+            for idx, v in enumerate(substantial):
+                vx0, vy0, vx1, vy1 = v
+                in_y_band = iy0 >= vy0 - 0.5 and iy1 <= vy1 + 0.5
+                in_x_band = ix0 >= vx0 - 0.5 and ix1 <= vx1 + 0.5
+                gap = None
+                if in_y_band:
+                    gx = max(0.0, vx0 - ix1, ix0 - vx1)
+                    if gx <= 22.0:
+                        # Do not absorb if another substantial view sits closer in the same Y band
+                        other_closer = any(
+                            j != idx
+                            and iy0 >= ov[1] - 0.5
+                            and iy1 <= ov[3] + 0.5
+                            and max(0.0, ov[0] - ix1, ix0 - ov[2]) <= gx + 1.0
+                            for j, ov in enumerate(substantial)
+                        )
+                        if not other_closer:
+                            gap = gx
+                if gap is None and in_x_band:
+                    gy = max(0.0, vy0 - iy1, iy0 - vy1)
+                    if gy <= 22.0:
+                        other_closer = any(
+                            j != idx
+                            and ix0 >= ov[0] - 0.5
+                            and ix1 <= ov[2] + 0.5
+                            and max(0.0, ov[1] - iy1, iy0 - ov[3]) <= gy + 1.0
+                            for j, ov in enumerate(substantial)
+                        )
+                        if not other_closer:
+                            gap = gy
+                if gap is not None and gap < best_gap:
+                    best_gap = gap
+                    best_idx = idx
+            if best_idx is not None:
+                v = substantial[best_idx]
+                v[0] = min(v[0], ix0)
+                v[1] = min(v[1], iy0)
+                v[2] = max(v[2], ix1)
+                v[3] = max(v[3], iy1)
+                changed = True
+            else:
+                remaining_islands.append(isl)
+        islands = remaining_islands
+        if not changed:
+            break
+    views = [tuple(round(v, 2) for v in vc) for vc in substantial]
     proj_checks = []
     horiz_pairs: dict[int, list[int]] = {}
     vert_pairs: dict[int, list[int]] = {}
@@ -799,6 +894,7 @@ def _check_thread_and_masks(
     issues,
     metric_thread_callouts,
     opaque_disks,
+    profile: dp.DrawingProfile,
     small_circles,
     thick_circles,
     thick_lines,
@@ -865,7 +961,7 @@ def _check_thread_and_masks(
             "CAXA compatibility (--caxa-compat): GB_FS missing or not using GB/T SHX pair (gbenor.shx + gbcbig.shx); "
             "switch GBDrawing(..., font_profile='gbt_shx') for consistent %%c diameter rendering in AutoCAD & CAXA!"
         )
-    if gb_fs_handle and dim_styles_used:
+    if profile.strict_gb_style and gb_fs_handle and dim_styles_used:
         for ds_nm in sorted(dim_styles_used):
             txh = dimstyle_txsty.get(ds_nm, "")
             if txh != gb_fs_handle:
@@ -880,6 +976,71 @@ def _check_thread_and_masks(
                     f"Arrowhead at ({ax:.2f}, {ay:.2f}) pierces inside circle ({cx:.2f}, {cy:.2f}, r={rc:.2f}) — must stop at circumference (GB/T 4458.4 / 16675.2)!"
                 )
     return masks
+
+
+def _check_line_roughness_hooks(rough_lines, issues):
+    """Detect GB/T 131-2006 non-canonical 60-degree V-hooks drawn as individual LINE segments."""
+    if len(rough_lines) < 2:
+        return
+    segs = []
+    for a, b in rough_lines:
+        L = math.hypot(b[0] - a[0], b[1] - a[1])
+        if 1.2 <= L <= 18.0:
+            segs.append((a, b, L))
+    seen_tips: list[tuple[float, float]] = []
+
+    def _close(p, q, tol=0.18) -> bool:
+        return math.hypot(p[0] - q[0], p[1] - q[1]) <= tol
+
+    for i in range(len(segs)):
+        a1, a2, la = segs[i]
+        for j in range(i + 1, len(segs)):
+            b1, b2, lb = segs[j]
+            tip = oa = ob = None
+            if _close(a1, b1):
+                tip, oa, ob = a1, a2, b2
+            elif _close(a1, b2):
+                tip, oa, ob = a1, a2, b1
+            elif _close(a2, b1):
+                tip, oa, ob = a2, a1, b2
+            elif _close(a2, b2):
+                tip, oa, ob = a2, a1, b1
+            if tip is None:
+                continue
+            lo_len, hi_len = (la, lb) if la <= lb else (lb, la)
+            p_short, p_long = (oa, ob) if la <= lb else (ob, oa)
+            if not (1.4 <= lo_len <= 7.0 and 1.6 <= hi_len / lo_len <= 3.1):
+                continue
+            vs = (p_short[0] - tip[0], p_short[1] - tip[1])
+            vl = (p_long[0] - tip[0], p_long[1] - tip[1])
+            cos_a = max(-1.0, min(1.0, (vs[0] * vl[0] + vs[1] * vl[1]) / (lo_len * hi_len)))
+            ang_deg = math.degrees(math.acos(cos_a))
+            if not (50.0 <= ang_deg <= 70.0):
+                continue
+            if any(math.hypot(tip[0] - st[0], tip[1] - st[1]) < 0.6 for st in seen_tips):
+                continue
+            seen_tips.append(tip)
+            # Check connected shelf segment at p_long if any
+            shelf_dirs = []
+            for k, (c1, c2, lc) in enumerate(segs):
+                if k in (i, j) or lc < 2.0:
+                    continue
+                if _close(c1, p_long):
+                    shelf_dirs.append((c2[0] - p_long[0], c2[1] - p_long[1]))
+                elif _close(c2, p_long):
+                    shelf_dirs.append((c1[0] - p_long[0], c1[1] - p_long[1]))
+            is_canon_0 = (vs[0] < -0.2 and vs[1] > 0.2 and vl[0] > 0.2 and vl[1] > 0.2)
+            if is_canon_0 and shelf_dirs:
+                # Top canonical shelf must run right (+X), horizontal
+                is_canon_0 = any(dx > 1.5 and abs(dy) < 0.4 for dx, dy in shelf_dirs)
+            is_canon_90 = (vs[0] < -0.2 and vs[1] < -0.2 and vl[0] < -0.2 and vl[1] > 0.2)
+            if is_canon_90 and shelf_dirs:
+                # Left (+90 deg) canonical shelf must run vertically up (+Y), not horizontally left
+                is_canon_90 = any(dy > 1.5 and abs(dx) < 0.4 for dx, dy in shelf_dirs)
+            if not (is_canon_0 or is_canon_90):
+                issues.append(
+                    f"GB/T 131-2006 non-canonical (mirrored/inverted/misoriented) roughness symbol at tip ({tip[0]:.1f}, {tip[1]:.1f})!"
+                )
 
 
 def _check_annotation_spacing(
@@ -919,8 +1080,8 @@ def _check_annotation_spacing(
                     )
                     break
 
-    for ly_a, (ax, ay) in all_arrows:
-        if ly_a == "08_几何公差与基准":
+    for role_a, (ax, ay) in all_arrows:
+        if role_a == "gdt_datum":
             for cx0, cy0, cx1, cy1, clbl in callout_text_boxes:
                 if cx0 <= ax <= cx1 and cy0 <= ay <= cy1:
                     issues.append(
@@ -947,14 +1108,18 @@ def _check_title_and_bom(
     frame_boxes,
     is_a4,
     issues,
+    profile: dp.DrawingProfile,
 ):
     # Title block verification (GB/T 10609.1)
-    valid_tb = any(abs(w - 180.0) < 0.2 and abs(h - 56.0) < 0.2 for _, _, w, h in frame_boxes) or (
-        is_a4 and any(abs(w - 180.0) < 0.2 and abs(h - 32.0) < 0.2 for _, _, w, h in frame_boxes)
+    tb_w = float(profile.titleblock.get("width_mm", 180.0))
+    tb_h = float(profile.titleblock.get("height_mm", 56.0))
+    tb_a4_h = float(profile.titleblock.get("a4_height_mm", 32.0))
+    valid_tb = any(abs(w - tb_w) < 0.5 and abs(h - tb_h) < 0.5 for _, _, w, h in frame_boxes) or (
+        is_a4 and any(abs(w - tb_w) < 0.5 and abs(h - tb_a4_h) < 0.5 for _, _, w, h in frame_boxes)
     )
     if not valid_tb:
         issues.append(
-            f"GB/T 10609.1 standard (180x56) or A4 simplified (180x32) thick title block border not found! Got boxes: {frame_boxes}"
+            f"GB/T 10609.1 standard ({tb_w:g}x{tb_h:g}) or A4 simplified ({tb_w:g}x{tb_a4_h:g}) thick title block border not found! Got boxes: {frame_boxes}"
         )
 
     # Assembly-Specific DRC (GB/T 4458.2-2003 & GB/T 10609.2-2009)
@@ -1000,7 +1165,19 @@ def _check_title_and_bom(
     return assembly_drc
 
 
-def _audit_entities(tables, ents, dxf_path, page, issues, caxa_compat, opaque_disks):
+def _audit_entities(
+    tables,
+    ents,
+    dxf_path,
+    page,
+    issues,
+    caxa_compat,
+    opaque_disks,
+    *,
+    profile: dp.DrawingProfile,
+    dxf_blocks=None,
+    norm_info: dict | None = None,
+):
     (
         w_mm,
         h_mm,
@@ -1015,6 +1192,9 @@ def _audit_entities(tables, ents, dxf_path, page, issues, caxa_compat, opaque_di
         eff_mode,
         bom_top_y,
         pdf_text_items_audited,
+        tech_exclude_boxes,
+        pdf_occlusion_hits,
+        pdf_mode,
     ) = page
     # 2. Layers & strict 2:1 lineweights
     layers = {}
@@ -1030,9 +1210,11 @@ def _audit_entities(tables, ents, dxf_path, page, issues, caxa_compat, opaque_di
         layers[nm] = {"lw": lw, "ltype": lt}
 
     layer_counts = Counter()
+    layer0_kinds = Counter()
     explicit_lw_count = 0
     bad_lw_layers = set()
     styles_used = Counter()
+    bad_text_styles = Counter()
     bad_heights = Counter()
     cn_under_min = []
     banned_hits = []
@@ -1050,6 +1232,7 @@ def _audit_entities(tables, ents, dxf_path, page, issues, caxa_compat, opaque_di
     center_segs = []
     gdt_boxes = []
     rough_boxes = []
+    rough_lines = []
     callout_text_boxes = []
     all_arrows = []
     border_overflows = []
@@ -1114,8 +1297,8 @@ def _audit_entities(tables, ents, dxf_path, page, issues, caxa_compat, opaque_di
             continue
         ly = get_tag(t, 8, "0")
         layer_counts[ly] += 1
-        if ly == "0":
-            issues.append(f"Entity {k} placed on layer 0!")
+        if ly == "0" and not profile.roles_of(ly) and not profile.is_exempt_layer(ly):
+            layer0_kinds[k] += 1
         elw = get_tag(t, 370, None)
         if elw is not None:
             elw_int = _parse_int(elw)
@@ -1124,7 +1307,12 @@ def _audit_entities(tables, ents, dxf_path, page, issues, caxa_compat, opaque_di
             elif elw_int not in (-1, -2):
                 explicit_lw_count += 1
         lw = layers.get(ly, {}).get("lw", -3)
-        if lw not in (50, 25, -3):
+        if (
+            profile.strict_2to1_lineweight
+            and lw not in profile.allowed_lineweights
+            and not profile.is_paper_edge_layer(ly)
+            and not profile.is_exempt_layer(ly)
+        ):
             bad_lw_layers.add((ly, lw))
 
         # Pre-validate basic geometry coordinates to avoid crashes and silent NaN/degenerate leaks
@@ -1206,15 +1394,35 @@ def _audit_entities(tables, ents, dxf_path, page, issues, caxa_compat, opaque_di
                 continue
             txt_vals = (tx, ty, th)
 
-        if ly == "03_细虚线_不可见":
+        is_contour = profile.entity_has_role(e, "contour", layer_table=layers)
+        is_thin = profile.entity_has_role(e, "thin", layer_table=layers)
+        is_hidden = profile.entity_has_role(e, "hidden", layer_table=layers)
+        is_center = profile.entity_has_role(e, "center", layer_table=layers)
+        is_dim = profile.entity_has_role(e, "dimension", layer_table=layers)
+        is_gdt = profile.entity_has_role(e, "gdt_datum", layer_table=layers)
+        is_rough = profile.entity_has_role(e, "roughness", layer_table=layers)
+        is_text = profile.entity_has_role(e, "text_notes", layer_table=layers)
+        is_frame_thick = profile.entity_has_role(e, "frame_thick", layer_table=layers)
+        is_balloon = profile.entity_has_role(e, "balloon", layer_table=layers)
+
+        if is_hidden:
             hidden_count += 1
-        if ly == "04_细点画线_中心":
+        if is_center:
             center_count += 1
             if line_pts is not None:
                 center_segs.append(line_pts)
 
-        # Inner frame overflow check (exclude frame/titleblock layers)
-        if ly not in ("11_图框与标题栏_粗", "12_图框与标题栏_细"):
+        # Inner frame overflow check (exclude frame/titleblock/paper-edge/exempt layers and exact paper trim rect)
+        is_paper_rect = (
+            profile.paper_edge_exempt
+            and poly_xs is not None
+            and len(poly_xs) >= 4
+            and abs(min(poly_xs)) <= 0.6
+            and abs(min(poly_ys)) <= 0.6
+            and abs(max(poly_xs) - pw) <= 0.6
+            and abs(max(poly_ys) - ph) <= 0.6
+        )
+        if not profile.is_frame_entity(e, layer_table=layers) and not profile.is_exempt_layer(ly) and not is_paper_rect:
             if line_pts is not None:
                 for px, py in line_pts:
                     if not (inner_x0 <= px <= inner_x1 and inner_y0 <= py <= inner_y1):
@@ -1240,13 +1448,7 @@ def _audit_entities(tables, ents, dxf_path, page, issues, caxa_compat, opaque_di
                     border_overflows.append((k, ly, round(px, 1), round(py, 1)))
 
         # Title-Block & BOM invasion check (views/dims/GD&T/roughness/balloons must NEVER enter Title Block or BOM!)
-        if ly in (
-            "01_粗实线_轮廓",
-            "07_尺寸标注",
-            "08_几何公差与基准",
-            "09_表面结构",
-            "13_装配序号",
-        ):
+        if is_contour or is_dim or is_gdt or is_rough or is_balloon:
             inv_pts = []
             if k == "DIMENSION":
                 for cx_k, cy_k in ((10, 20), (11, 21)):
@@ -1354,8 +1556,8 @@ def _audit_entities(tables, ents, dxf_path, page, issues, caxa_compat, opaque_di
             tx, ty, raw_h = txt_vals
             st = get_tag(t, 7, "")
             styles_used[st] += 1
-            if st != "GB_FS":
-                issues.append(f"Non-GB_FS text style used: {st}")
+            if profile.allowed_text_styles is not None and st not in profile.allowed_text_styles:
+                bad_text_styles[st] += 1
             h = round(raw_h, 2)
             if h not in GB_HEIGHTS:
                 bad_heights[h] += 1
@@ -1368,7 +1570,7 @@ def _audit_entities(tables, ents, dxf_path, page, issues, caxa_compat, opaque_di
                 issues.append(
                     f"Greek 'φ'/'Φ' found in MTEXT '{raw[:40]}' (use %%c with gbenor.shx or {{\\fgdt;n}}!)"
                 )
-            if (not gb_fs_is_shx) and ("%%c" in raw or "%%C" in raw):
+            if profile.strict_gb_style and (not gb_fs_is_shx) and ("%%c" in raw or "%%C" in raw):
                 issues.append(
                     f"TTF MTEXT uses '%%c' in '{raw[:40]}' (FangSong renders %%c as Greek φ; switch to gbt_shx or {{\\fgdt;n}}!)"
                 )
@@ -1391,13 +1593,13 @@ def _audit_entities(tables, ents, dxf_path, page, issues, caxa_compat, opaque_di
                 dx_dir, dy_dir = 1.0, 0.0
             is_vert_txt = (abs(rot) > 0.2) or (abs(dy_dir) > abs(dx_dir))
 
-            if ly == "13_装配序号" and clean.isdigit():
+            if is_balloon and clean.isdigit():
                 balloon_items.add(int(clean))
                 balloon_heights.append(h)
 
             if (
                 eff_mode == "assembly"
-                and ly == "10_文字与技术要求"
+                and is_text
                 and tb_x0 <= tx <= pw - margin_c
                 and tb_y1 <= ty <= bom_top_y + 1.0
             ):
@@ -1406,7 +1608,7 @@ def _audit_entities(tables, ents, dxf_path, page, issues, caxa_compat, opaque_di
                 elif tx <= tb_x0 + 12.0 and clean.isdigit():
                     bom_items.add(int(clean))
 
-            if ly == "09_表面结构" and clean.startswith("Ra") and ty < corner_y_thresh:
+            if is_rough and clean.startswith("Ra") and ty < corner_y_thresh:
                 tw = max(7.0, len(clean) * h * 0.55)
                 if not is_vert_txt:
                     rough_boxes.append(
@@ -1417,7 +1619,7 @@ def _audit_entities(tables, ents, dxf_path, page, issues, caxa_compat, opaque_di
                         (tx - h * 0.45, ty - tw / 2.0, tx + h * 0.45, ty + tw / 2.0, clean)
                     )
             elif (
-                ly == "10_文字与技术要求"
+                is_text
                 and ("%%c" in raw or "{\\fgdt;n}" in raw or re.search(r"\bM\d+", clean))
                 and ty > tb_y1 + 8.0
                 and tx < pw - margin_c - 10.0
@@ -1430,19 +1632,15 @@ def _audit_entities(tables, ents, dxf_path, page, issues, caxa_compat, opaque_di
                 if re.match(r"^(?:\d+[×x])?M\d+", clean):
                     metric_thread_callouts.append((clean[:24], (tx, ty)))
 
-        if ly == "02_细实线_一般" and poly_xs is not None:
+        if is_thin and poly_xs is not None:
             pts_p = list(zip(poly_xs, poly_ys))
             for ii in range(len(pts_p) - 1):
                 thin_break_segs.append((pts_p[ii], pts_p[ii + 1]))
 
-        if ly == "01_粗实线_轮廓":
+        if is_contour:
             if line_pts is not None:
                 pa, pb = line_pts
                 thick_lines.append((pa, pb))
-                if math.hypot(pb[0] - pa[0], pb[1] - pa[1]) > 6.5:
-                    thick_bboxes.append(
-                        (min(pa[0], pb[0]), min(pa[1], pb[1]), max(pa[0], pb[0]), max(pa[1], pb[1]))
-                    )
             elif poly_xs is not None:
                 flg = _parse_int(get_tag(t, 70, "0"), 0) or 0
                 pts_p = list(zip(poly_xs, poly_ys))
@@ -1494,26 +1692,28 @@ def _audit_entities(tables, ents, dxf_path, page, issues, caxa_compat, opaque_di
                 cc = (cx, cy)
                 thick_circles.append((cc, cr))
                 thick_bboxes.append((cc[0] - cr, cc[1] - cr, cc[0] + cr, cc[1] + cr))
-        if ly == "07_尺寸标注" and line_pts is not None:
+        if is_dim and line_pts is not None:
             dim_leader_segs.append(line_pts)
 
-        if ly == "13_装配序号" and line_pts is not None:
+        if is_balloon and line_pts is not None:
             p1, p2 = line_pts
             if math.hypot(p2[0] - p1[0], p2[1] - p1[1]) > 1.0:
                 balloon_leaders.append((p1, p2))
 
-        if ly == "01_粗实线_轮廓" and circ_vals is not None:
+        if is_contour and circ_vals is not None:
             cx, cy, rc = circ_vals
             if 0.2 <= rc <= 3.0:
                 small_circles.append((cx, cy, rc))
-        if ly == "07_尺寸标注" and solid_pts is not None:
+        if is_dim and solid_pts is not None:
             p1, p2, p3 = solid_pts
             d12 = math.hypot(p2[0] - p1[0], p2[1] - p1[1])
             d23 = math.hypot(p3[0] - p2[0], p3[1] - p2[1])
             d31 = math.hypot(p1[0] - p3[0], p1[1] - p3[1])
             _, apex = min([(d12, p3), (d23, p1), (d31, p2)], key=lambda x: x[0])
             dim_arrows.append(apex)
-        if ly == "09_表面结构" and poly_xs is not None:
+        if is_rough and line_pts is not None:
+            rough_lines.append(line_pts)
+        if is_rough and poly_xs is not None:
             xs, ys = poly_xs, poly_ys
             if len(xs) == 3 and len(ys) == 3:
                 is_canonical_0 = (xs[0] < xs[1] < xs[2]) and (ys[0] > ys[1]) and (ys[2] > ys[1])
@@ -1524,16 +1724,13 @@ def _audit_entities(tables, ents, dxf_path, page, issues, caxa_compat, opaque_di
                     )
                 if ys[1] < corner_y_thresh:
                     rough_boxes.append((min(xs), min(ys) + 0.35, max(xs), max(ys), "V-hook"))
-        if ly == "08_几何公差与基准" and poly_xs is not None:
+        if is_gdt and poly_xs is not None:
             xs, ys = poly_xs, poly_ys
-            if len(xs) == 4 and len(ys) == 4:
+            if len(xs) in (4, 5) and len(ys) in (4, 5):
                 bw, bh = max(xs) - min(xs), max(ys) - min(ys)
                 if 3.5 <= bh <= 9.0 and bw >= 3.5:
                     gdt_boxes.append((min(xs), min(ys), max(xs), max(ys)))
-        if (
-            ly in ("02_细实线_一般", "07_尺寸标注", "08_几何公差与基准", "09_表面结构")
-            and solid_pts is not None
-        ):
+        if (is_thin or is_dim or is_gdt or is_rough) and solid_pts is not None:
             p1, p2, p3 = solid_pts
             d12 = math.hypot(p2[0] - p1[0], p2[1] - p1[1])
             d23 = math.hypot(p3[0] - p2[0], p3[1] - p2[1])
@@ -1541,8 +1738,9 @@ def _audit_entities(tables, ents, dxf_path, page, issues, caxa_compat, opaque_di
             s_arr = sorted([d12, d23, d31])
             if s_arr[0] <= 1.5 and 1.8 <= s_arr[2] <= 4.0:
                 _, apex = min([(d12, p3), (d23, p1), (d31, p2)], key=lambda x: x[0])
-                all_arrows.append((ly, apex))
-        if ly == "11_图框与标题栏_粗" and poly_xs is not None:
+                arr_role = "gdt_datum" if is_gdt else ("dimension" if is_dim else ("roughness" if is_rough else "thin"))
+                all_arrows.append((arr_role, apex))
+        if is_frame_thick and poly_xs is not None:
             if poly_xs and poly_ys:
                 frame_boxes.append(
                     (
@@ -1552,7 +1750,7 @@ def _audit_entities(tables, ents, dxf_path, page, issues, caxa_compat, opaque_di
                         round(max(poly_ys) - min(poly_ys), 1),
                     )
                 )
-        if ly == "08_几何公差与基准":
+        if is_gdt:
             if solid_pts is not None:
                 p1, p2, p3 = solid_pts
                 d12 = math.hypot(p2[0] - p1[0], p2[1] - p1[1])
@@ -1580,9 +1778,46 @@ def _audit_entities(tables, ents, dxf_path, page, issues, caxa_compat, opaque_di
             elif line_pts is not None:
                 gdt_lines.append({"line": line_pts})
 
+    # Include all non-isolated thick lines in thick_bboxes (fixes short part wall edges <= 6.5 mm
+    # while still excluding standalone section-cut mark strokes floating outside contours!)
+    def _line_connects_contour(idx: int, pa, pb) -> bool:
+        for ep in (pa, pb):
+            for jdx, (qa, qb) in enumerate(thick_lines):
+                if jdx != idx and _pt_seg_dist(ep, qa, qb) <= 0.25:
+                    return True
+            for qa, qb in thick_poly_segs:
+                if _pt_seg_dist(ep, qa, qb) <= 0.25:
+                    return True
+            for ac, ar, aa0, aa1 in thick_arcs:
+                if _pt_arc_dist(ep, ac, ar, aa0, aa1) <= 0.25:
+                    return True
+            for cc, cr in thick_circles:
+                if abs(math.hypot(ep[0] - cc[0], ep[1] - cc[1]) - cr) <= 0.25:
+                    return True
+        return False
+
+    for idx, (pa, pb) in enumerate(thick_lines):
+        if math.hypot(pb[0] - pa[0], pb[1] - pa[1]) > 6.5 or _line_connects_contour(idx, pa, pb):
+            thick_bboxes.append(
+                (min(pa[0], pb[0]), min(pa[1], pb[1]), max(pa[0], pb[0]), max(pa[1], pb[1]))
+            )
+
+    _check_line_roughness_hooks(rough_lines, issues)
+
+    if layer0_kinds:
+        total_l0 = sum(layer0_kinds.values())
+        if total_l0 <= 3:
+            for lk, cnt in sorted(layer0_kinds.items()):
+                for _ in range(cnt):
+                    issues.append(f"Entity {lk} placed on layer 0!")
+        else:
+            detail = ", ".join(f"{lk}×{cnt}" for lk, cnt in sorted(layer0_kinds.items()))
+            issues.append(f"Layer 0 used by {total_l0} entities ({detail})!")
+
     datum_check, arrows_only, gb_fs_info = _check_datum_and_style(
         bad_heights,
         bad_lw_layers,
+        bad_text_styles,
         banned_hits,
         border_overflows,
         cn_under_min,
@@ -1591,9 +1826,15 @@ def _audit_entities(tables, ents, dxf_path, page, issues, caxa_compat, opaque_di
         gdt_lines,
         is_a4,
         issues,
+        profile,
         tables,
         tb_bom_invasions,
         weld_hits,
+    )
+    contour_label = (
+        "01_粗实线_轮廓"
+        if profile.is_default_gb_skill
+        else f"contour({profile.name})"
     )
     _check_contour_ends(
         center_segs,
@@ -1606,6 +1847,7 @@ def _audit_entities(tables, ents, dxf_path, page, issues, caxa_compat, opaque_di
         thick_open_poly_ends,
         thick_poly_segs,
         thin_break_segs,
+        contour_label=contour_label,
     )
     views, proj_checks = _check_view_alignment(issues, thick_bboxes)
     masks = _check_thread_and_masks(
@@ -1621,6 +1863,7 @@ def _audit_entities(tables, ents, dxf_path, page, issues, caxa_compat, opaque_di
         issues,
         metric_thread_callouts,
         opaque_disks,
+        profile,
         small_circles,
         thick_circles,
         thick_lines,
@@ -1639,12 +1882,61 @@ def _audit_entities(tables, ents, dxf_path, page, issues, caxa_compat, opaque_di
         frame_boxes,
         is_a4,
         issues,
+        profile,
     )
 
-    return {
+    # Unified DXF text-vs-contour/hidden geometric collision check (catches rotated SHX
+    # DIMENSION text crossing arcs/circles/hidden walls that PDF text export omits!)
+    excl_zones = [
+        (tb_x0 - 2.0, margin_c - 2.0, pw - margin_c + 2.0, bom_top_y + 2.0),
+        *tech_exclude_boxes,
+    ]
+    dxf_text_collisions = dp.extract_text_geometry_collisions(
+        ents,
+        dxf_blocks,
+        profile,
+        obstacle_roles=("contour", "hidden"),
+        exclude_zones=excl_zones,
+        inset=0.15,
+        layer_table=layers,
+    )
+    grouped_hits: dict[tuple[str, str], list[dict]] = {}
+    for hit in dxf_text_collisions:
+        grouped_hits.setdefault((hit["text_handle"], hit["obstacle_role"]), []).append(hit)
+    for (_, obs_role), group in sorted(grouped_hits.items()):
+        first = group[0]
+        hx, hy = first["xy_mm"]
+        # Skip duplicate report if PDF layer already flagged this exact text at this spot
+        if any(
+            abs(hx - px) < 3.0 and abs(hy - py) < 3.0 and (ptxt in first["text"] or first["text"] in ptxt)
+            for ptxt, px, py in pdf_occlusion_hits
+        ):
+            continue
+        kinds = sorted({g["obstacle_kind"] for g in group})
+        issues.append(
+            f"Text-geometry occlusion (GB/T 4458.4 4.4.4, DXF {first['text_source']}): "
+            f"'{first['text']}' crosses {obs_role} {'/'.join(kinds)} ({len(group)} hit(s)) at ({hx:.1f},{hy:.1f})!"
+        )
+
+    norm_sheet = dp.normalize_sheet(ents, profile, mode=eff_mode, layer_table=layers)
+    if "contour" in norm_sheet.unaudited_roles and norm_sheet.visible_count > 0:
+        issues.append(
+            f"Profile '{profile.name}' matched 0 visible contour entities (unaudited_roles={norm_sheet.unaudited_roles})!"
+        )
+    if profile.is_partial:
+        issues.append(
+            f"PARTIAL_AUTO_PROFILE: low-confidence auto profile inference (confidence={profile.confidence:.2f}, "
+            f"notes={list(profile.inferred_notes)}); supply --map <profile.json> for full audit!"
+        )
+
+    out_res = {
         "drawing": dxf_path.stem,
         "paper": paper,
         "mode": eff_mode,
+        "profile": profile.summary(),
+        "profile_status": profile.profile_status,
+        "pdf_mode": pdf_mode,
+        "unaudited_roles": norm_sheet.unaudited_roles,
         "pdf_mm": [w_mm, h_mm],
         "gb_fs_style": gb_fs_info,
         "styles_used": dict(styles_used),
@@ -1658,6 +1950,7 @@ def _audit_entities(tables, ents, dxf_path, page, issues, caxa_compat, opaque_di
         "gdt_arrows": arrows_only,
         "datum_and_gdt_cells": len(gdt_boxes),
         "pdf_text_items_audited": pdf_text_items_audited,
+        "dxf_text_collisions": dxf_text_collisions,
         "view_clusters": views,
         "projection_checks": proj_checks,
         "opaque_disks_mm": masks,
@@ -1667,11 +1960,14 @@ def _audit_entities(tables, ents, dxf_path, page, issues, caxa_compat, opaque_di
         "issues_count": len(issues),
         "issues": issues,
     }
+    if norm_info is not None:
+        out_res["normalization"] = norm_info
+    return out_res
 
 
 def audit_pair(
-    dxf_path: Path,
-    pdf_path: Path,
+    dxf_path: Path | str,
+    pdf_path: Path | str,
     expected_paper: str = "auto",
     mode: str = "auto",
     caxa_compat: bool = False,
@@ -1679,14 +1975,50 @@ def audit_pair(
     opaque_disks=(),
     parsed_dxf=None,
     pdf_document=None,
+    profile=None,
+    dxf_blocks=None,
 ):
+    dxf_path = Path(dxf_path)
+    pdf_path = Path(pdf_path)
     tables, ents = parse_dxf(dxf_path) if parsed_dxf is None else parsed_dxf
+    if dxf_blocks is None and dxf_path.is_file():
+        try:
+            dxf_blocks = parse_blocks(dxf_path)
+        except ValueError:
+            dxf_blocks = {}
+    bbases = sn.read_block_bases(dxf_path) if (dxf_path.is_file() and dxf_blocks) else {}
+    paper_hint = None if expected_paper == "auto" else expected_paper
+    expand_all = profile not in (None, "gb_skill") and not (
+        isinstance(profile, dp.DrawingProfile) and profile.is_default_gb_skill
+    )
+    norm_dxf = sn.normalize_parsed(
+        tables,
+        ents,
+        dxf_blocks,
+        block_bases=bbases,
+        expand_all_inserts=expand_all,
+        expected_paper=paper_hint,
+    )
+    if norm_dxf.normalized:
+        tables, ents, dxf_blocks = norm_dxf.tables, norm_dxf.entities, norm_dxf.blocks
+    prof = dp.bind_profile(profile, tables, ents)
     issues: list[str] = []
 
     with open_pdf(pdf_path, pdf_document) as pdf_doc:
-        page = _audit_print(ents, expected_paper, issues, mode, pdf_doc)
+        page = _audit_print(ents, expected_paper, issues, mode, pdf_doc, prof)
 
-    return _audit_entities(tables, ents, dxf_path, page, issues, caxa_compat, opaque_disks)
+    return _audit_entities(
+        tables,
+        ents,
+        dxf_path,
+        page,
+        issues,
+        caxa_compat,
+        opaque_disks,
+        profile=prof,
+        dxf_blocks=dxf_blocks,
+        norm_info=norm_dxf.summary() if norm_dxf.normalized else None,
+    )
 
 
 def main():
@@ -1724,7 +2056,13 @@ def main():
         action="store_true",
         help="Exit nonzero on findings, empty input, or unmatched masks",
     )
+    dp.add_profile_args(ap)
     args = ap.parse_args()
+
+    try:
+        prof = dp.profile_from_args(args)
+    except (OSError, ValueError) as exc:
+        ap.error(str(exc))
 
     dxfs = [args.target] if args.target.is_file() else sorted(args.target.glob("*.dxf"))
     masks = _read_json(args.opaque_disks) if args.opaque_disks else {}
@@ -1740,16 +2078,20 @@ def main():
             mode=args.mode,
             caxa_compat=args.caxa_compat,
             opaque_disks=masks.get(dxf.stem, []),
+            profile=prof,
         )
         results.append(res)
         asm_tag = ""
         if res["assembly_drc"]:
             ad = res["assembly_drc"]
             asm_tag = f" | BOM={len(ad['bom_items'])} BALLOONS={len(ad['balloon_items'])} CROSS={ad['leader_crossings']}"
+        un_tag = f" | UNAUDITED={','.join(res['unaudited_roles'])}" if res["unaudited_roles"] else ""
+        pname = res["profile"]["profile_name"]
+        pstat = f":{res['profile_status']}" if res.get("profile_status") != "EXPLICIT" else ""
         print(
-            f"=== {res['drawing']} [{res['paper']}/{res['mode']}] === issues={res['issues_count']} | "
-            f"PDF={res['pdf_mm']} | PDF_TXT={res['pdf_text_items_audited']} | HATCH={res['hatches']} | DIMS={res['native_dims']} | "
-            f"HIDDEN={res['hidden_lines']} | CENTER={res['center_lines']} | DATUMS={len(res['datum_triangles'])}{asm_tag}"
+            f"=== {res['drawing']} [{res['paper']}/{res['mode']}/{pname}{pstat}] === issues={res['issues_count']} | "
+            f"PDF={res['pdf_mm']} ({res['pdf_mode']}) | PDF_TXT={res['pdf_text_items_audited']} | HATCH={res['hatches']} | DIMS={res['native_dims']} | "
+            f"HIDDEN={res['hidden_lines']} | CENTER={res['center_lines']} | DATUMS={len(res['datum_triangles'])}{asm_tag}{un_tag}"
         )
         for it in res["issues"]:
             print("  [ISSUE]", it)

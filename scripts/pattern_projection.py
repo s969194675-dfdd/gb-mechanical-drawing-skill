@@ -4,6 +4,7 @@ from _common import finite as _num
 import math
 from collections import defaultdict
 from typing import Any, Callable
+import drawing_profile as dp
 
 LAYER, TOL, _CELL = "01_粗实线_轮廓", 1e-4, 2e-4
 _KEYS = frozenset({"id", "origin", "scale", "region", "circles"})
@@ -86,12 +87,14 @@ def _parse_pattern(p: Any) -> tuple[str, tuple[float, float, float, float], list
 def validate_pattern(p: Any) -> None:
     _parse_pattern(p)
 
-def review_pattern(entities: Any, p: Any) -> dict[str, Any]:
+def review_pattern(entities: Any, p: Any, *, profile: Any = None, layer_table: dict[str, Any] | None = None) -> dict[str, Any]:
     pid, (x0, y0, x1, y1), exp = _parse_pattern(p)
     if isinstance(entities, (str, bytes, dict)) or not hasattr(entities, "__iter__"):
         raise ValueError("entities must be an iterable of entity dicts")
+    ent_list = list(entities)
+    prof = dp.bind_profile(profile, None, ent_list)
     obs, findings = [], []
-    for ent in entities:
+    for ent in ent_list:
         if not isinstance(ent, dict) or not isinstance(ent.get("kind"), str):
             findings.append(f"[{pid}] malformed entity: missing or invalid kind"); continue
         if ent["kind"] != "CIRCLE": continue
@@ -99,7 +102,7 @@ def review_pattern(entities: Any, p: Any) -> dict[str, Any]:
         if not isinstance(tags, (list, tuple)) or any(not isinstance(t, (list, tuple)) or len(t) != 2 or isinstance(t[0], bool) or not isinstance(t[0], int) for t in tags):
             findings.append(f"[{pid}] malformed CIRCLE entity: invalid tags"); continue
         tmap = dict(tags)
-        if tmap.get(8) != LAYER: continue
+        if not prof.entity_has_role(ent, "contour", layer_table=layer_table): continue
         if 67 in tmap:
             s67 = tmap[67].strip() if isinstance(tmap[67], str) else tmap[67]
             if isinstance(s67, bool) or s67 not in (0, 1, "0", "1"):
@@ -140,3 +143,25 @@ def review_pattern(entities: Any, p: Any) -> dict[str, Any]:
     findings.extend(f"[{pid}] extra circle at ({_fmt(obs[oi][0])}, {_fmt(obs[oi][1])}) r={_fmt(obs[oi][2])}" for oi in rem_o if oi not in so)
     findings.sort()
     return {"id": pid, "expected": len(exp), "matched": len(exact), "observed": len(obs), "findings": findings}
+
+
+if __name__ == "__main__":
+    import argparse
+    import json
+    from pathlib import Path
+    from _common import read_json as _read_json
+    from drawing_io import parse_dxf
+
+    import sheet_normalize as sn
+
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("dxf", type=Path)
+    ap.add_argument("pattern_json", type=Path)
+    dp.add_profile_args(ap)
+    args = ap.parse_args()
+    prof_arg = dp.profile_from_args(args)
+    norm_dxf = sn.normalize_dxf(args.dxf, expand_all_inserts=(prof_arg == "auto" or (isinstance(prof_arg, dp.DrawingProfile) and not prof_arg.is_default_gb_skill)))
+    prof = dp.bind_profile(prof_arg, norm_dxf.tables, norm_dxf.entities)
+    res = review_pattern(norm_dxf.entities, _read_json(args.pattern_json), profile=prof, layer_table=dp.parse_layer_table(norm_dxf.tables))
+    print(json.dumps(res, ensure_ascii=False, indent=2))
+    raise SystemExit(int(bool(res["findings"])))

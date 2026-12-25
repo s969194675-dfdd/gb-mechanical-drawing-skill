@@ -4,6 +4,7 @@ from __future__ import annotations
 import math
 from typing import Any
 from audit_gb_drawing import get_tag
+import drawing_profile as dp
 
 EPS = 1e-5
 VISIBLE_LAYER = "01_粗实线_轮廓"
@@ -172,16 +173,27 @@ def _is_positive_xy_normal(tags: list[tuple[int, str]]) -> bool:
     return norm > EPS and nz > 0.0 and abs(nx) <= EPS * norm and abs(ny) <= EPS * norm
 
 
-def _is_compatible_hidden_linetype(raw_lt: Any) -> bool:
+_CAD_HIDDEN_LINETYPES = frozenset(
+    {"HIDDEN", "HIDDEN2", "HIDDENX2", "DASHED", "DASHED2", "ACAD_ISO02W100", "ISO02W100", "JIS_02_1.0"}
+)
+
+
+def _is_compatible_hidden_linetype(raw_lt: Any, *, strict_gb: bool = True) -> bool:
     if raw_lt is None:
         return True
     lt = str(raw_lt).strip().upper()
-    return lt in ("BYLAYER", "HIDDEN", "HIDDEN2")
+    if lt == "BYLAYER":
+        return True
+    return lt in ({"HIDDEN", "HIDDEN2"} if strict_gb else _CAD_HIDDEN_LINETYPES)
 
 
 def _extract_geometry(
     entities: Any,
+    *,
+    profile: Any = None,
+    layer_table: dict[str, dict[str, Any]] | None = None,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
+    prof = dp.bind_profile(profile, None, entities)
     visible_circles: list[dict[str, Any]] = []
     visible_lines: list[dict[str, Any]] = []
     hidden_lines: list[dict[str, Any]] = []
@@ -197,7 +209,11 @@ def _extract_geometry(
             continue
 
         layer = get_tag(tags, 8)
-        if layer not in (VISIBLE_LAYER, HIDDEN_LAYER):
+        if not isinstance(layer, str):
+            continue
+        is_vis = prof.entity_has_role(ent, "contour", layer_table=layer_table)
+        is_hid = prof.entity_has_role(ent, "hidden", layer_table=layer_table)
+        if not (is_vis or is_hid):
             continue
 
         # Modelspace (67 == 0) and visible (60 == 0) only.
@@ -217,7 +233,7 @@ def _extract_geometry(
         handle = str(raw_handle).strip() if raw_handle is not None else ""
 
         if kind == "CIRCLE":
-            if layer != VISIBLE_LAYER:
+            if not is_vis:
                 continue
             cx = _parse_float(tags, 10, required=True)
             cy = _parse_float(tags, 20, required=True)
@@ -245,9 +261,9 @@ def _extract_geometry(
             if math.hypot(x2 - x1, y2 - y1) <= EPS:
                 continue
 
-            if layer == VISIBLE_LAYER:
+            if is_vis:
                 visible_lines.append({"x1": x1, "y1": y1, "x2": x2, "y2": y2, "handle": handle})
-            else:
+            if is_hid:
                 raw_lt = get_tag(tags, 6)
                 lt_str = str(raw_lt).strip() if raw_lt is not None else None
                 hidden_lines.append({
@@ -257,7 +273,7 @@ def _extract_geometry(
                     "y2": y2,
                     "handle": handle,
                     "linetype": lt_str,
-                    "linetype_ok": _is_compatible_hidden_linetype(lt_str),
+                    "linetype_ok": _is_compatible_hidden_linetype(lt_str, strict_gb=prof.is_default_gb_skill),
                 })
 
     return visible_circles, visible_lines, hidden_lines
@@ -283,10 +299,18 @@ def _fmt_handle(handle: str) -> str:
     return handle if handle else "<none>"
 
 
-def check_holes(entities: Any, holes: Any) -> list[dict[str, Any]]:
+def check_holes(
+    entities: Any,
+    holes: Any,
+    *,
+    profile: Any = None,
+    layer_table: dict[str, dict[str, Any]] | None = None,
+) -> list[dict[str, Any]]:
     """Verify cylindrical through-hole end circles and profile hidden lines in DXF."""
     validated = validate_holes(holes)
-    visible_circles, visible_lines, hidden_lines = _extract_geometry(entities)
+    visible_circles, visible_lines, hidden_lines = _extract_geometry(
+        entities, profile=profile, layer_table=layer_table
+    )
 
     results: list[dict[str, Any]] = []
 
@@ -421,9 +445,10 @@ MAX_GAP = 1.6
 INK_DPI = 360
 
 
-def _print_issues(pdf_path, checks, holes, *, radial_eps=PLOT_EPS):
+def _print_issues(pdf_path, checks, holes, *, radial_eps=PLOT_EPS, profile=None):
     """Require matching printed strokes and raster samples, without PDF comments."""
     import fitz
+    prof = dp.resolve_profile(profile)
     mm = 25.4 / 72
     with fitz.open(str(pdf_path)) as doc:
         if len(doc) != 1:
@@ -462,20 +487,29 @@ def _print_issues(pdf_path, checks, holes, *, radial_eps=PLOT_EPS):
                                      colorspace=fitz.csGRAY, clip=clip, alpha=False)
             return any(v < 160 for v in pix.samples)
 
+        has_ocg = dp.pdf_has_ocg_layers(page)
+        pdf_mode = "ocg_layers" if has_ocg else "stroke_style_fallback"
+        bands = None if has_ocg else dp.pdf_stroke_width_bands(page, prof)
         lines, curves = [], []
         for path in page.get_drawings():
-            layer = path.get("layer")
-            if (layer not in (HIDDEN_LAYER, VISIBLE_LAYER) or path["type"] not in ("s", "fs")
+            is_vis = dp.pdf_path_matches_role(path, prof, "contour", has_ocg=has_ocg, stroke_bands=bands)
+            is_hid = dp.pdf_path_matches_role(path, prof, "hidden", has_ocg=has_ocg, stroke_bands=bands)
+            if (not (is_vis or is_hid) or path["type"] not in ("s", "fs")
                     or not path.get("color") or max(path["color"]) > .6
                     or (path.get("stroke_opacity") or 0) <= 0):
                 continue
-            # Unsupported dash arrays cannot certify this plot profile.
-            if (path.get("dashes") or "").replace(" ", "") not in ("", "[]0"):
+            dash_info = dp.pdf_parse_dash_array(path.get("dashes"))
+            if dash_info is not None:
+                # Native PDF dash arrays: expand into printed dash sub-segments for non-OCG fallback or non-gb_skill profiles.
+                if is_hid and (not has_ocg or not prof.is_default_gb_skill):
+                    for item in path["items"]:
+                        if item[0] == "l":
+                            lines.extend(dp.pdf_expand_dashed_segment(xy(item[1]), xy(item[2]), *dash_info))
                 continue
             for item in path["items"]:
-                if item[0] == "l" and layer == HIDDEN_LAYER:
+                if item[0] == "l" and is_hid:
                     lines.append((xy(item[1]), xy(item[2])))
-                elif item[0] == "c" and layer == VISIBLE_LAYER:
+                elif item[0] == "c" and is_vis:
                     curves.append([xy(q) for q in item[1:]])
 
         def circle_ok(cx, cy, r):
@@ -533,24 +567,34 @@ def _print_issues(pdf_path, checks, holes, *, radial_eps=PLOT_EPS):
                 issue = wall_problem(seg)
                 if issue:
                     check["findings"].append(f"PDF {issue} at {seg}")
+            check["pdf_mode"] = pdf_mode
             check["status"] = "FAIL" if check["findings"] else "PASS"
+        return pdf_mode
 
 
-def review_holes(parsed, pdf, holes):
+def review_holes(parsed, pdf, holes, *, profile=None):
     tables, entities = parsed
-    for layer, styles in ((VISIBLE_LAYER, {"CONTINUOUS"}), (HIDDEN_LAYER, {"HIDDEN", "HIDDEN2"})):
-        entries = [e["tags"] for e in tables["LAYER"] if get_tag(e["tags"], 2) == layer]
-        if (len(entries) != 1 or get_tag(entries[0], 6, "").upper() not in styles
-                or int(get_tag(entries[0], 70, 0)) & 1 or int(get_tag(entries[0], 62, 0)) < 0
-                or int(get_tag(entries[0], 290, 1)) == 0):
-            raise ValueError(f"hole check needs printable layer {layer} with compatible style")
-    results = check_holes(entities, holes)
-    _print_issues(pdf, results, holes)
+    prof = dp.bind_profile(profile, tables, entities)
+    ltab = dp.parse_layer_table(tables)
+    if not prof.entity_role_rules:
+        hid_styles = {"HIDDEN", "HIDDEN2"} if prof.is_default_gb_skill else set(_CAD_HIDDEN_LINETYPES)
+        for role, styles in (("contour", {"CONTINUOUS"}), ("hidden", hid_styles)):
+            entries = [e["tags"] for e in tables["LAYER"] if prof.layer_has_role(get_tag(e["tags"], 2, ""), role)]
+            if prof.is_default_gb_skill and len(entries) != 1:
+                raise ValueError(f"hole check needs printable layer for role {role} with compatible style")
+            if not entries or any(
+                    get_tag(ent, 6, "").upper() not in styles
+                    or int(get_tag(ent, 70, 0)) & 1 or int(get_tag(ent, 62, 0)) < 0
+                    or int(get_tag(ent, 290, 1)) == 0 for ent in entries):
+                raise ValueError(f"hole check needs printable layer for role {role} with compatible style")
+    results = check_holes(entities, holes, profile=prof, layer_table=ltab)
+    _print_issues(pdf, results, holes, profile=prof)
     return results
 
 
-def review_printed_circles(pdf, patterns):
+def review_printed_circles(pdf, patterns, *, profile=None):
     """One PDF pass for all declared visible circle groups. No wall inference."""
+    prof = dp.resolve_profile(profile)
     checks, holes, owners = [], [], []
     out = {p["id"]: {"pdf_sampled": 0, "pdf_matched": 0, "findings": []} for p in patterns}
     for p in patterns:
@@ -560,9 +604,28 @@ def review_printed_circles(pdf, patterns):
             checks.append({"segments": [], "findings": []})
             owners.append(out[p["id"]])
     # Measured D4 curve endpoints deviate by up to .057 mm from nominal.
-    _print_issues(pdf, checks, holes, radial_eps=.08)
+    _print_issues(pdf, checks, holes, radial_eps=.08, profile=prof)
     for row, check in zip(owners, checks, strict=True):
         row["pdf_sampled"] += 1
         row["pdf_matched"] += int(not check["findings"])
         row["findings"].extend(check["findings"])
     return out
+
+
+if __name__ == "__main__":
+    import argparse
+    import json
+    from pathlib import Path
+    from _common import read_json as _read_json
+    from drawing_io import parse_dxf
+
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("dxf", type=Path)
+    ap.add_argument("holes_json", type=Path)
+    dp.add_profile_args(ap)
+    args = ap.parse_args()
+    prof = dp.profile_from_args(args)
+    parsed = parse_dxf(args.dxf)
+    res = review_holes(parsed, args.dxf.with_suffix(".pdf"), _read_json(args.holes_json), profile=prof)
+    print(json.dumps(res, ensure_ascii=False, indent=2))
+    raise SystemExit(int(any(r["status"] != "PASS" for r in res)))

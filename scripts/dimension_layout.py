@@ -69,8 +69,8 @@ def _compatible(c1: _Cand, c2: _Cand, gap: float) -> bool:
                 return False
     return True
 
-def _build_candidates(req: Any, frame: Box, obstacles: tuple[Box, ...], gap: float,
-                      text_gap: float, extension: float, arrow: float) -> tuple[str, list[_Cand]]:
+def _build_candidates_with_diag(req: Any, frame: Box, obstacles: tuple[Box, ...], gap: float,
+                                text_gap: float, extension: float, arrow: float) -> tuple[str, list[_Cand], dict[str, Any]]:
     if not isinstance(req, dict) or set(req.keys()) != _REQ_KEYS:
         raise ValueError("request must be a dict with exact required keys")
     rid = req["id"]
@@ -87,17 +87,31 @@ def _build_candidates(req: Any, frame: Box, obstacles: tuple[Box, ...], gap: flo
     tw, th = (_num(c, "text_size") for c in _seq(req["text_size"], "text_size", 2))
     if tw <= 0.0 or th <= 0.0:
         raise ValueError("text_size must be positive")
-    if (abs(by - ay) if vert else abs(bx - ax)) + _EPS < tw + 2*arrow:
-        return rid, []
+    span = abs(by - ay) if vert else abs(bx - ax)
+    min_span = tw + 2 * arrow
+    if span + _EPS < min_span:
+        return rid, [], {
+            "id": rid,
+            "reason": "span_too_narrow",
+            "actual_span_mm": round(span, 4),
+            "required_span_mm": round(min_span, 4),
+            "rail_rejections": [],
+        }
 
     lo_p, hi_p = (min(ax, bx), max(ax, bx)) if vert else (min(ay, by), max(ay, by))
     cands: list[_Cand] = []
+    rejections: list[dict[str, Any]] = []
     seen_r: set[float] = set()
     for rank, r in enumerate(rails):
         if r in seen_r:
             continue
         seen_r.add(r)
         if hi_p + 1.0 - _EPS > r > lo_p - 1.0 + _EPS:
+            rejections.append({
+                "rail": r,
+                "reason": "inside_feature_span",
+                "feature_span_mm": [round(lo_p, 4), round(hi_p, 4)],
+            })
             continue
         s = 1.0 if r > hi_p else -1.0
         if vert:
@@ -119,8 +133,38 @@ def _build_candidates(req: Any, frame: Box, obstacles: tuple[Box, ...], gap: flo
                      for x, y in ((raw[0][0], raw[0][1]), (raw[0][2], raw[0][3])))
         sboxes += tips
         boxes = (tbox, *sboxes)
-        if all(_in_frame(b, frame) for b in boxes) and not any(_too_close(b, o, gap) for b in boxes for o in obstacles):
+        out_of_frame = [idx for idx, b in enumerate(boxes) if not _in_frame(b, frame)]
+        hit_obs = sorted({
+            oi for b in boxes for oi, o in enumerate(obstacles) if _too_close(b, o, gap)
+        })
+        if not out_of_frame and not hit_obs:
             cands.append(_Cand(rank, loc, tbox, segs, sboxes, raw))
+        else:
+            entry: dict[str, Any] = {"rail": r}
+            if out_of_frame and hit_obs:
+                entry["reason"] = "outside_frame_and_obstacle_collision"
+            elif out_of_frame:
+                entry["reason"] = "outside_frame"
+            else:
+                entry["reason"] = "obstacle_collision"
+            if hit_obs:
+                entry["blocking_obstacles"] = [
+                    {"index": oi, "box": [round(v, 3) for v in obstacles[oi]]}
+                    for oi in hit_obs[:6]
+                ]
+            rejections.append(entry)
+    diag = {
+        "id": rid,
+        "reason": "ok" if cands else "all_rails_blocked",
+        "valid_candidates": len(cands),
+        "rail_rejections": rejections,
+    }
+    return rid, cands, diag
+
+
+def _build_candidates(req: Any, frame: Box, obstacles: tuple[Box, ...], gap: float,
+                      text_gap: float, extension: float, arrow: float) -> tuple[str, list[_Cand]]:
+    rid, cands, _ = _build_candidates_with_diag(req, frame, obstacles, gap, text_gap, extension, arrow)
     return rid, cands
 
 
@@ -139,22 +183,25 @@ def plan_dimensions(
         raise ValueError("gap must be non-negative")
     if isinstance(budget, bool) or not isinstance(budget, int) or budget < 1:
         raise ValueError("budget must be a positive int")
-    ids, domains, seen_ids = [], [], set()
+    ids, domains, cand_diags, seen_ids = [], [], [], set()
     for req in _seq(requests, "requests"):
-        rid, cands = _build_candidates(req, fbox, obs, g, text_gap, extension, arrow)
+        rid, cands, diag = _build_candidates_with_diag(req, fbox, obs, g, text_gap, extension, arrow)
         if rid in seen_ids:
             raise ValueError(f"duplicate request id: {rid!r}")
         seen_ids.add(rid)
         ids.append(rid)
         domains.append(cands)
+        cand_diags.append(diag)
     n = len(ids)
     if not 1 <= n <= 256:
         raise ValueError("plan 1..256 dimensions per view")
     if any(not d for d in domains):
-        return {"status": "NO_LAYOUT", "placements": [], "explored": 0}
+        blocked = [d for d, dom in zip(cand_diags, domains) if not dom]
+        return {"status": "NO_LAYOUT", "placements": [], "explored": 0, "diagnostics": blocked}
 
     cache: dict[tuple[int, int, int], int] = {}
     chosen, explored, hit_budget = [-1] * n, 0, False
+    pair_blocks: dict[tuple[str, str], int] = {}
 
     def _solve(avail: list[int], rem: int) -> bool:
         nonlocal explored, hit_budget
@@ -178,6 +225,8 @@ def plan_dimensions(
                         cache[key] = sum(1 << cj for cj, c in enumerate(domains[j]) if _compatible(domains[var][ci], c, g))
                     nxt[j] &= cache[key]
                     if nxt[j] == 0:
+                        pair = (ids[var], ids[j]) if ids[var] <= ids[j] else (ids[j], ids[var])
+                        pair_blocks[pair] = pair_blocks.get(pair, 0) + 1
                         ok = False
                         break
             if ok and _solve(nxt, rem - 1):
@@ -193,7 +242,16 @@ def plan_dimensions(
             for i in range(n) for c in (domains[i][chosen[i]],)
         ]
         return {"status": "OK", "placements": placements, "explored": explored}
-    return {"status": "BUDGET" if hit_budget else "NO_LAYOUT", "placements": [], "explored": explored}
+    conflicts_summary = [
+        {"reason": "pairwise_rail_conflict", "pair": [a, b], "blocked_branches": cnt}
+        for (a, b), cnt in sorted(pair_blocks.items(), key=lambda kv: (-kv[1], kv[0]))[:10]
+    ]
+    return {
+        "status": "BUDGET" if hit_budget else "NO_LAYOUT",
+        "placements": [],
+        "explored": explored,
+        "diagnostics": conflicts_summary,
+    }
 
 def check_readback(entities, requests, plan, scale_denom):
     """Require native rotated dimensions at planned rails with true endpoints and nominal lengths."""

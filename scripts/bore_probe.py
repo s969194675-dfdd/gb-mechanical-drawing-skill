@@ -20,9 +20,11 @@ def inspect(body):
         groups[idx,offset,c['bounds'][idx],c['bounds'][idx+3],c['r']]+=c['angle']
     classifier=sv.BRepClass3d_SolidClassifier(body)
     for (axis,offset,lo,hi,r),total in sorted(groups.items()):
-        key=dict(axis='XYZ'[axis],offset=list(offset),low=lo,high=hi,radius=r)
+        key=dict(axis='XYZ'[axis],offset=list(offset),low=lo,high=hi,
+                 radius=r,radius_mm=round(r,6),diameter_mm=round(2*r,6))
         if abs(total-2*math.pi)>.00001:
-            flags.append(dict(**key,reason='partial wall',angle=total));continue
+            flags.append(dict(**key,reason='partial wall',angle=round(total,6),
+                              angle_deg=round(math.degrees(total),3)));continue
         step=min(.002,(hi-lo)/1000,r/1000)
         def state(z,dr=0,phi=0):
             p=[offset[0]+dr*math.cos(phi),offset[1]+dr*math.sin(phi)]
@@ -43,7 +45,15 @@ def inspect(body):
     for (axis,offset),rows in sorted(stacks.items()):
         try:
             for rec in classify(rows):
-                out.append(dict(axis='XYZ'[axis],offset=list(offset),**rec))
+                stage_details=[
+                    dict(start_mm=round(s[0],6),end_mm=round(s[1],6),
+                         length_mm=round(s[1]-s[0],6),radius_mm=round(s[2],6),
+                         diameter_mm=round(2*s[2],6))
+                    for s in rec['stages']
+                ]
+                diam=stage_details[0]['diameter_mm'] if len(stage_details)==1 else [d['diameter_mm'] for d in stage_details]
+                out.append(dict(axis='XYZ'[axis],offset=list(offset),
+                                diameter_mm=diam,stage_details=stage_details,**rec))
         except ValueError:
             flags.append(dict(axis='XYZ'[axis],offset=list(offset),reason='cannot link',rows=rows))
     return dict(bores=out,review=flags)

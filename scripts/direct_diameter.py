@@ -8,6 +8,8 @@ import math
 from pathlib import Path
 import re
 import fitz
+import drawing_profile as dp
+import sheet_normalize as sn
 from sheet_scan import audit, get, xy, blocks
 
 EPS=.01
@@ -109,7 +111,7 @@ def spans(lines,a,b,tol):
     return False
 
 
-def check(path,expected,*,scale=1):
+def check(path,expected,*,scale=1,profile=None):
     path=Path(path)
     if (isinstance(scale,bool) or not isinstance(scale,(int,float))
             or not (scale>0 and math.isfinite(scale)) or not expected
@@ -118,10 +120,15 @@ def check(path,expected,*,scale=1):
     targets=[_parse_target(item) for item in expected]
     if not targets:
         raise ValueError('supply expected [x,y,real diameter] or [x,y,real diameter,count] for all direct circular dimensions')
-    entities=audit.parse_dxf(path)[1]
-    defs=blocks(path)
+    expand_all=profile not in (None,'gb_skill') and not (
+        isinstance(profile,dp.DrawingProfile) and profile.is_default_gb_skill
+    )
+    norm_dxf=sn.normalize_dxf(path,expand_all_inserts=expand_all)
+    tables,entities,defs=norm_dxf.tables,norm_dxf.entities,norm_dxf.blocks
+    ltab=dp.parse_layer_table(tables)
+    prof=dp.bind_profile(profile,tables,entities)
     triangles,lines=graphic(path.with_suffix('.pdf'))
-    source=[e['tags'] for e in entities if e['kind']=='CIRCLE' and get(e['tags'],8).startswith('01')]
+    source=[e['tags'] for e in entities if e['kind']=='CIRCLE' and prof.entity_has_role(e,'contour',layer_table=ltab)]
     dims=[e['tags'] for e in entities if e['kind']=='DIMENSION' and int(get(e['tags'],70))&15==3]
     rows=[]
     for x,y,d,count in targets:
@@ -143,9 +150,10 @@ def check(path,expected,*,scale=1):
             continue
         t=hits[0]
         dims.remove(t)
+        handle=get(t,5)
         a,b=xy(t),xy(t,15)
         if (not _override_ok(get(t,1),count) or not abs(_dxf_float(get(t,42,'nan'))-d)<=EPS
-                or int(get(t,60,0)) or int(get(t,67,0)) or not get(t,8).startswith('07')):
+                or int(get(t,60,0)) or int(get(t,67,0)) or not prof.entity_has_role({'kind':'DIMENSION','tags':t},'dimension',layer_table=ltab)):
             errors.append('DIMENSION_VALUE')
         inside=defs.get(get(t,2),[])
         parts=lambda k:[e['tags'] for e in inside if e['kind']==k and not int(get(e['tags'],60,0))]
@@ -159,9 +167,19 @@ def check(path,expected,*,scale=1):
         if ph!=[1,1]:errors.append('PDF_ARROWS')
         if not spans(strokes,a,b,EPS):errors.append('DXF_SPAN')
         if not spans(lines,a,b,PLOT):errors.append('PDF_SPAN')
-        row.update(handle=get(t,5),ends=[a,b],block_arrows=dh,printed_arrows=ph,text=text)
-    return dict(status='REVIEW' if dims or any(r['errors'] for r in rows) else 'PASS_DIRECT',
-                checks=rows,unmatched=[get(t,5) for t in dims])
+        text_hits=dp.extract_text_geometry_collisions(
+            entities,defs,prof,obstacle_roles=('contour','hidden'),inset=0.15,only_dim_handles={handle},layer_table=ltab
+        )
+        if text_hits:
+            errors.append('TEXT_COLLISION')
+            row['text_collisions']=text_hits
+        row.update(handle=handle,ends=[a,b],block_arrows=dh,printed_arrows=ph,text=text)
+    out=dict(status='REVIEW' if dims or prof.is_partial or any(r['errors'] for r in rows) else 'PASS_DIRECT',
+             profile=prof.name,profile_status=prof.profile_status,
+             checks=rows,unmatched=[get(t,5) for t in dims])
+    if norm_dxf.normalized:
+        out['normalization']=norm_dxf.summary()
+    return out
 
 
 if __name__=='__main__':
@@ -169,8 +187,9 @@ if __name__=='__main__':
     cli.add_argument('dxf',type=Path)
     cli.add_argument('expected',help='JSON array of [paper X, paper Y, real diameter] or [paper X, paper Y, real diameter, count]')
     cli.add_argument('--scale',type=float,default=1.)
+    dp.add_profile_args(cli)
     a=cli.parse_args()
-    out=check(a.dxf,json.loads(a.expected),scale=a.scale)
+    out=check(a.dxf,json.loads(a.expected),scale=a.scale,profile=dp.profile_from_args(a))
     print(json.dumps(out,indent=2,ensure_ascii=False,allow_nan=False))
     raise SystemExit(int(out['status']!='PASS_DIRECT'))
 

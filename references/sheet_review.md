@@ -2,9 +2,9 @@
 
 ## 怎样选入口
 
-- 拿到项目 DXF 与同名打印 PDF，先用 [sheet_scan.py](../scripts/sheet_scan.py) 识别图号、纸张、图框、标题栏、明细栏和候选视图区。输入可以是一张 DXF 或只含待查图纸的平铺目录。无需事先给出图号清单。适用本模板的模型空间成图、毫米坐标及 GB 图层约定。纯 PDF、扫描件、任意 CAD 模板另行处理。
-- 执行已有版本的交付核对，继续用[原发布预检](release_preflight.md)。原落点归属和图模尺寸独立报告。全图几何扫描不会判断一根引线指向哪个零件。
-- 改图前用 --layout 读取候选视图框和既有文字区。先确认视图区分组、需要保留的标注和未覆盖对象，再送入[联合排布](native_sheet.md)。不要把将重排的文字当成固定障碍重复加入。自动识别的框不能直接当作投影关系。
+- 拿到项目 DXF 与同名打印 PDF，先用 [sheet_scan.py](../scripts/sheet_scan.py) 识别图号（支持多段图号如 `AB-C-01`）、纸张、图框、标题栏、明细栏和候选视图区。默认 `--profile gb_skill` 对应本引擎 13 层；第三方图纸可用 `--profile auto`（不依赖图层名，按实体类型/线型/线宽与图框几何自动推断，低置信度降级 `PARTIAL_AUTO_PROFILE`）、预置 `solidworks|caxa|autocad_iso` 或 `--map <profile.json>` 映射至 13 个规范语义角色（见 [drawing_profile.py](../scripts/drawing_profile.py)）。支持无 OCG 分层 PDF 显式回退（`pdf_mode: "stroke_style_fallback"`）及 [sheet_normalize.py](../scripts/sheet_normalize.py) 自动归一化 Paper Space+`VIEWPORT`、嵌套 `INSERT` 与放大图框。未命中实体的角色显式列于 `unaudited_roles`，绝不静默通过。纯 PDF 或扫描件另行处理。
+- 执行已有版本的交付核对，继续用 [原发布预检](release_preflight.md)（同样支持 `--profile`/`--map`）。全图几何扫描不替代引线归属与人工目检。
+- 改图前用 `--layout` 读取候选视图框和既有文字区，确认后再送入 [联合排布](native_sheet.md)。`render_inspection.py --findings` 使用 `utf-8-sig` 原生兼容 PowerShell 5.1 UTF-8 BOM。
 
 ## 命令
 
@@ -14,13 +14,16 @@
 $s = "<path-to-this-skill>"
 $d = "<your-drawings-dir>"
 $n = "<your-native-samples-dir>"
-python -B "$s/scripts/sheet_scan.py" $d --summary
+python -B "$s/scripts/sheet_scan.py" $d --summary [--profile gb_skill|solidworks|caxa|autocad_iso|auto | --map custom.json]
+python -B "$s/scripts/sheet_normalize.py" $dxf
 python -B "$s/scripts/sheet_scan.py" $n --native-receipt "$n/native_readback.json"
 python -B "$s/scripts/sheet_scan.py" $dxf --layout --html $newHtml
-# 需要直接交给视觉模型或人工按编号复核时，导出带红框与编号的整页及局部放大 PNG
+# 导出带红框与编号的整页及局部放大 PNG（原生兼容 UTF-8 BOM）
 python -B "$s/scripts/sheet_scan.py" $dxf | Set-Content -Encoding utf8 "$outDir/scan.json"
 python -B "$s/scripts/render_inspection.py" $pdf --out-dir "$outDir/png" --findings "$outDir/scan.json"
 python -B "$s/scripts/regression_scan.py"
+python -B "$s/scripts/regression_profile.py"
+python -B "$s/scripts/regression_m2.py"
 ```
 
 $newHtml 指向一个不存在的 HTML 文件。非零退出也可能已正常出具报告。退出 0 表示本次规则未命中，1 表示需要复核或有未覆盖对象，2 表示缺证或输入错误。先看 states、unhandled、findings，再看坐标、文字和实体句柄。句柄中斜线前为原标注或插入块，斜线后为内部实体。重合线应结合 segments_mm 和 overlap_mm 复查，打印图中可能只看见一根线。

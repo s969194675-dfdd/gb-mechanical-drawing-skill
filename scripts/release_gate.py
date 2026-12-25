@@ -10,9 +10,11 @@ from pathlib import Path
 from drawing_io import open_pdf
 import fitz
 import audit_gb_drawing as audit
+import drawing_profile as dp
 import hole_projection
 import leader_check
 import pattern_projection
+import sheet_normalize as sn
 
 NUM = r"(?:\d+(?:\.\d+)?|\.\d+)"
 SIGNED = rf"[+-]?{NUM}"
@@ -96,12 +98,15 @@ def _point_at(points, t):
     return points[0]
 
 
-def pdf_outline_evidence(pdf_path, paper, *, pdf_document=None):
+def pdf_outline_evidence(pdf_path, paper, *, pdf_document=None, profile=None):
     """Presence guard only: actual outline-layer vectors plus printed ink samples."""
+    prof = dp.resolve_profile(profile)
     w, h, left, other = audit.PAPER_DIMS[paper]
     code = "PDF_PLOT_OUTLINE"
     settings = {
-        "required_layer": OUTLINE_LAYER, "min_chord_mm": MIN_PATH_EXTENT_MM,
+        "required_layer": OUTLINE_LAYER if prof.is_default_gb_skill else prof.raw_layers.get("contour", []),
+        "profile": prof.name,
+        "min_chord_mm": MIN_PATH_EXTENT_MM,
         "dpi": PRINT_DPI, "sample_radius_pt": INK_RADIUS_PT, "gray_less_than": INK_LIMIT,
         "longitudinal_probe_step_pt": INK_LONGITUDINAL_STEP_PT,
         "min_samples_on_one_segment": 2, "max_candidates": MAX_SAMPLE_PATHS,
@@ -114,10 +119,19 @@ def pdf_outline_evidence(pdf_path, paper, *, pdf_document=None):
             return dict(evidence, status="FAIL", reason="NOT_SINGLE_PAGE")
         page = doc[0]
         ctr = collections.Counter()
+        has_ocg = dp.pdf_has_ocg_layers(page)
+        pdf_mode = "ocg_layers" if has_ocg else "stroke_style_fallback"
+        bands = None if has_ocg else dp.pdf_stroke_width_bands(page, prof)
+        tb_w = float(prof.titleblock.get("width_mm", 180.0))
+        small = paper in ("A4", "A4V")
+        tb_h = float(prof.titleblock.get("a4_height_mm", 32.0) if small else prof.titleblock.get("height_mm", 56.0))
+        tb_x0_mm, tb_y1_mm = w - other - tb_w - 1.0, other + tb_h + 1.0
+        border_pad = 1.5 if not has_ocg else 0.0
+        evidence["pdf_mode"] = pdf_mode
         candidates = []
         for p in page.get_drawings():
             ctr["all_paths"] += 1
-            if p.get("type") not in ("s", "fs") or p.get("layer") != OUTLINE_LAYER:
+            if p.get("type") not in ("s", "fs") or not dp.pdf_path_matches_role(p, prof, "contour", has_ocg=has_ocg, stroke_bands=bands):
                 continue
             ctr["outline_strokes"] += 1
             color = p.get("color")
@@ -134,11 +148,15 @@ def pdf_outline_evidence(pdf_path, paper, *, pdf_document=None):
                 for t in (.2, .5, .8):
                     q = _point_at(pts, t)
                     x, y = q.x * w / page.rect.width, q.y * h / page.rect.height
-                    if left < x < w-other and other < y < h-other:
-                        v = _point_at(pts, t + .01) - _point_at(pts, t - .01)
-                        norm = math.hypot(v.x, v.y)
-                        if norm:
-                            hits.append((q, v * (1 / norm)))
+                    y_bl = h - y
+                    if not (left + border_pad < x < w - other - border_pad and other + border_pad < y < h - other - border_pad):
+                        continue
+                    if not has_ocg and x >= tb_x0_mm and y_bl <= tb_y1_mm:
+                        continue
+                    v = _point_at(pts, t + .01) - _point_at(pts, t - .01)
+                    norm = math.hypot(v.x, v.y)
+                    if norm:
+                        hits.append((q, v * (1 / norm)))
                 if len(hits) >= 2:
                     candidates.append((chord, hits))
         evidence["observed"] = dict(ctr, candidates=len(candidates), sampled=0)
@@ -183,10 +201,20 @@ def override_problem(row):
     return None
 
 
-def title_slot(paper):
+def title_slot(paper, *, profile=None):
+    prof = dp.resolve_profile(profile)
     w, h, _, margin = audit.PAPER_DIMS[paper]
-    x = w - margin - 180
+    tb_cfg = prof.titleblock
+    tb_w = float(tb_cfg.get("width_mm", 180.0))
     small = paper in ("A4", "A4V")
+    tb_h = float(tb_cfg.get("a4_height_mm", 32.0) if small else tb_cfg.get("height_mm", 56.0))
+    x = w - margin - tb_w
+    dn_box = tb_cfg.get("drawing_no_box")
+    if dn_box == "any_in_titleblock":
+        return w, h, (x, margin, x + tb_w, margin + tb_h)
+    if isinstance(dn_box, (list, tuple)) and len(dn_box) == 4:
+        dx0, dy0, dx1, dy1 = (float(v) for v in dn_box)
+        return w, h, (x + dx0, margin + dy0, x + dx1, margin + dy1)
     return w, h, (x + 130, margin, x + 180, margin + (8 if small else 16))
 
 
@@ -195,57 +223,99 @@ def clean_text(s):
     return re.sub(r"\s+", "", s.replace("{", "").replace("}", "")).upper()
 
 
-def title_candidates(dxf, pdf, paper, *, parsed_dxf=None, pdf_document=None):
-    w, h, (x0, y0, x1, y1) = title_slot(paper)
+def title_candidates(dxf, pdf, paper, *, parsed_dxf=None, pdf_document=None, profile=None):
+    tables, ents = audit.parse_dxf(dxf) if parsed_dxf is None else parsed_dxf
+    prof = dp.bind_profile(profile, tables, ents)
+    w, h, (x0, y0, x1, y1) = title_slot(paper, profile=prof)
+    any_in_tb = prof.titleblock.get("drawing_no_box") == "any_in_titleblock" or bool(prof.drawing_no_prefix_re)
+    dn_col_x = x0 + (x1 - x0) * 0.65
 
     def inside(x, y):
         return x0 < x < x1 and y0 < y < y1
 
-    def add(target, raw):
+    def add_strict(target, raw):
         raw = clean_text(raw)
         if raw:
             target.add(raw)
 
-    _, ents = audit.parse_dxf(dxf) if parsed_dxf is None else parsed_dxf
-    a, b = set(), set()
+    def add_smart(target_entries, raw, x_pos):
+        in_col = x_pos >= dn_col_x
+        for code, has_pref in dp.extract_drawing_no_matches(prof, raw, search=True):
+            target_entries.append((code, has_pref, in_col))
+
+    a_strict, b_strict = set(), set()
+    a_entries, b_entries = [], []
     for ent in ents:
         if ent["kind"] in ("TEXT", "MTEXT"):
             t = ent["tags"]
-            # TEXT with nondefault justification uses the alignment point.
+            if int(audit.get_tag(t, 60, "0")) or int(audit.get_tag(t, 67, "0")):
+                continue
+            # TEXT with nondefault justification uses the alignment point (fallback to 10/20 if absent).
             align = ent["kind"] == "TEXT" and (
                 int(audit.get_tag(t, 72, "0")) or int(audit.get_tag(t, 73, "0")))
-            x, y = ((11, 21) if align else (10, 20))
-            xy = [audit.get_tag(t, c) for c in (x, y)]
-            if None not in xy and inside(*map(float, xy)):
-                add(a, "".join(v for c, v in t if c in (1, 3)))
+            xy = [audit.get_tag(t, c) for c in ((11, 21) if align else (10, 20))]
+            if None in xy and align:
+                xy = [audit.get_tag(t, c) for c in (10, 20)]
+            if None not in xy:
+                px, py = float(xy[0]), float(xy[1])
+                if inside(px, py):
+                    raw_txt = "".join(v for c, v in t if c in (1, 3))
+                    if any_in_tb:
+                        add_smart(a_entries, raw_txt, px)
+                    else:
+                        add_strict(a_strict, raw_txt)
     with open_pdf(pdf,pdf_document) as doc:
         if len(doc) != 1:
             raise ValueError("sheet PDF must have exactly one page")
         page = doc[0]
         # PDF text and annotations use unrotated page coordinates. The PDF print area
         # is independently checked by the base auditor; normalize this title slot to it.
-        def centers_in_slot(bbox):
+        def box_center_mm(bbox):
             r = fitz.Rect(bbox) * page.rotation_matrix
             x = ((r.x0 + r.x1) / 2 - page.rect.x0) * w / page.rect.width
             y = h - ((r.y0 + r.y1) / 2 - page.rect.y0) * h / page.rect.height
-            return inside(x, y)
+            return x, y
+
+        def centers_in_slot(bbox):
+            return inside(*box_center_mm(bbox))
 
         for block in page.get_text("dict")["blocks"]:
             for line in block.get("lines", []):
-                selected = [span["text"] for span in line["spans"] if centers_in_slot(span["bbox"])]
-                if selected:
+                in_spans = [span for span in line["spans"] if centers_in_slot(span["bbox"])]
+                if not in_spans:
+                    continue
+                if any_in_tb:
+                    # Check individual spans first so side-by-side titleblock columns keep exact X position,
+                    # and also check joined text in case a prefix ("图号:") and value sit in adjacent spans.
                     region = fitz.Rect()
-                    for span in line["spans"]:
-                        if centers_in_slot(span["bbox"]):
-                            region |= fitz.Rect(span["bbox"])
+                    for span in in_spans:
+                        sb = fitz.Rect(span["bbox"])
+                        region |= sb
+                        if _title_ink(page, sb * page.rotation_matrix):
+                            sx, _ = box_center_mm(sb)
+                            add_smart(b_entries, span["text"], sx)
                     if _title_ink(page, region * page.rotation_matrix):
-                        add(b, "".join(selected))
+                        rx, _ = box_center_mm(region)
+                        add_smart(b_entries, "".join(s["text"] for s in in_spans), rx)
+                else:
+                    region = fitz.Rect()
+                    for span in in_spans:
+                        region |= fitz.Rect(span["bbox"])
+                    if _title_ink(page, region * page.rotation_matrix):
+                        add_strict(b_strict, "".join(s["text"] for s in in_spans))
         for anno in page.annots() or ():
             if (anno.type[1] == "Square" and not anno.flags & ANNOT_HIDDEN
                     and centers_in_slot(anno.rect)
                     and _title_ink(page, anno.rect * page.rotation_matrix)):
-                add(b, anno.info.get("content", "") or "")
-    return sorted(a), sorted(b)
+                raw_a = anno.info.get("content", "") or ""
+                if any_in_tb:
+                    ax, _ = box_center_mm(anno.rect)
+                    add_smart(b_entries, raw_a, ax)
+                else:
+                    add_strict(b_strict, raw_a)
+    if any_in_tb:
+        return dp.select_drawing_no_candidates(a_entries), dp.select_drawing_no_candidates(b_entries)
+    return sorted(a_strict), sorted(b_strict)
 
 
 def _no_duplicate_keys(pairs):
@@ -274,27 +344,35 @@ def dwg_header_problem(path):
     return None
 
 
-def layer_issues(tables, layers):
+def layer_issues(tables, layers, *, profile=None):
+    prof = dp.resolve_profile(profile)
     issues = []
     for name in sorted(layers):
-        hits = [e["tags"] for e in tables["LAYER"] if audit.get_tag(e["tags"], 2) == name]
-        if (len(hits) != 1 or audit.get_tag(hits[0], 6, "").upper() != "CONTINUOUS"
-                or int(audit.get_tag(hits[0], 70, 0)) & 1
-                or int(audit.get_tag(hits[0], 62, 0)) < 0
-                or not int(audit.get_tag(hits[0], 290, 1))):
+        if name in dp.ROLES:
+            hits = [e["tags"] for e in tables["LAYER"] if prof.layer_has_role(audit.get_tag(e["tags"], 2, ""), name)]
+            ok_count = (len(hits) == 1) if prof.is_default_gb_skill else (len(hits) >= 1)
+        else:
+            hits = [e["tags"] for e in tables["LAYER"] if audit.get_tag(e["tags"], 2) == name]
+            ok_count = len(hits) == 1
+        if (not ok_count or any(
+                audit.get_tag(h, 6, "").upper() != "CONTINUOUS"
+                or int(audit.get_tag(h, 70, 0)) & 1
+                or int(audit.get_tag(h, 62, 0)) < 0
+                or not int(audit.get_tag(h, 290, 1)) for h in hits)):
             issues.append(f"PROBE_LAYER: missing, hidden, nonprinting or unsupported {name}")
     return issues
 
 
-def check_inserts(entities, views):
+def check_inserts(entities, views, *, profile=None):
     """Check the location of each declared unrotated, unit-normal view block."""
+    prof = dp.resolve_profile(profile)
     issues = []
     for name, (x, y, scale) in views.items():
         tags = [e["tags"] for e in entities if e["kind"] == "INSERT"
                 and int(audit.get_tag(e["tags"], 60, 0)) == int(audit.get_tag(e["tags"], 67, 0)) == 0
                 and audit.get_tag(e["tags"], 2, "") == name]
         expected = {10: x, 20: y, 41: scale, 42: scale, 50: 0, 210: 0, 220: 0, 230: 1}
-        if (len(tags) != 1 or audit.get_tag(tags[0], 8) != OUTLINE_LAYER or
+        if (len(tags) != 1 or not prof.layer_has_role(audit.get_tag(tags[0], 8, ""), "contour") or
             any(not math.isclose(float(audit.get_tag(tags[0], c, 1 if c in (41,42,230) else 0)),
                                  v, rel_tol=0, abs_tol=1e-6) for c, v in expected.items())):
             issues.append(f"VIEW_INSERT: missing, duplicate or displaced {name}")
@@ -358,13 +436,35 @@ def check_spec(spec):
     return spec["sheets"]
 
 
-def check_sheet(dxf, pdf, row, caxa=False, *, section=None):
+def check_sheet(dxf, pdf, row, caxa=False, *, section=None, profile=None):
     findings = []
     number = row["drawing_no"].upper()
     parsed = audit.parse_dxf(dxf)
+    dxf_blocks = None
+    if Path(dxf).is_file():
+        try:
+            dxf_blocks = audit.parse_blocks(Path(dxf))
+        except ValueError:
+            dxf_blocks = {}
+    bbases = sn.read_block_bases(dxf) if (Path(dxf).is_file() and dxf_blocks) else {}
+    expand_all = profile not in (None, "gb_skill") and not (
+        isinstance(profile, dp.DrawingProfile) and profile.is_default_gb_skill
+    )
+    norm_dxf = sn.normalize_parsed(
+        parsed[0],
+        parsed[1],
+        dxf_blocks,
+        block_bases=bbases,
+        expand_all_inserts=expand_all,
+        expected_paper=row["paper"],
+    )
+    if norm_dxf.normalized:
+        parsed = (norm_dxf.tables, norm_dxf.entities)
+        dxf_blocks = norm_dxf.blocks
+    prof = dp.bind_profile(profile, *parsed)
     with open_pdf(pdf) as doc:
-        dx, printed = title_candidates(dxf, pdf, row["paper"], parsed_dxf=parsed, pdf_document=doc)
-        ink = pdf_outline_evidence(pdf, row["paper"], pdf_document=doc)
+        dx, printed = title_candidates(dxf, pdf, row["paper"], parsed_dxf=parsed, pdf_document=doc, profile=prof)
+        ink = pdf_outline_evidence(pdf, row["paper"], pdf_document=doc, profile=prof)
         if ink["status"] != "PASS":
             findings.append(f"{ink['rule_id']}: {ink['status']} {ink['reason']}")
         if dx != [number]:
@@ -373,7 +473,8 @@ def check_sheet(dxf, pdf, row, caxa=False, *, section=None):
             findings.append(f"PDF_TITLE_ID: expected {number}; got {printed!r}")
         result = audit.audit_pair(dxf, pdf, expected_paper=row["paper"], mode=row["mode"],
                                   caxa_compat=caxa, opaque_disks=row.get("opaque_disks", ()),
-                                  parsed_dxf=parsed, pdf_document=doc)
+                                  parsed_dxf=parsed, pdf_document=doc, profile=prof,
+                                  dxf_blocks=dxf_blocks)
     findings.extend("BASE_AUDIT: " + msg for msg in result["issues"])
     if row["mode"] == "assembly":
         bom = result["assembly_drc"]
@@ -387,24 +488,24 @@ def check_sheet(dxf, pdf, row, caxa=False, *, section=None):
             findings.append(f"{issue}: dimension {index}, measured {dim['meas']}, override {dim['ovr']!r}")
     holes = []
     if "through_holes" in row:
-        holes = hole_projection.review_holes(parsed, pdf, row["through_holes"])
+        holes = hole_projection.review_holes(parsed, pdf, row["through_holes"], profile=prof)
         for hole in holes:
             findings.extend(f"HOLE_PROJECTION {hole['id']}: {msg}" for msg in hole["findings"])
     views = row.get("view_inserts", {})
-    required = {OUTLINE_LAYER} if views or "patterns" in row else set()
+    required = {"contour"} if views or "patterns" in row else set()
     if "leaders" in row:
-        required.update((leader_check.LEADER_LAYER, "10_文字与技术要求"))
-    findings.extend(layer_issues(parsed[0], required))
-    findings.extend(check_inserts(parsed[1], views))
+        required.update(("balloon", "text_notes"))
+    findings.extend(layer_issues(parsed[0], required, profile=prof))
+    findings.extend(check_inserts(parsed[1], views, profile=prof))
     leaders = None
     if "leaders" in row:
-        leaders = leader_check.review_leaders(parsed[1], row["leaders"])
+        leaders = leader_check.review_leaders(parsed[1], row["leaders"], profile=prof)
         findings.extend("LEADER: " + msg for msg in leaders["findings"])
     patterns = []
     if "patterns" in row:
-        printed_circles = hole_projection.review_printed_circles(pdf, row["patterns"])
+        printed_circles = hole_projection.review_printed_circles(pdf, row["patterns"], profile=prof)
         for pattern in row["patterns"]:
-            obs = pattern_projection.review_pattern(parsed[1], pattern)
+            obs = pattern_projection.review_pattern(parsed[1], pattern, profile=prof)
             ink_obs = printed_circles[pattern["id"]]
             obs["findings"].extend(ink_obs.pop("findings"))
             obs.update(ink_obs)
@@ -412,18 +513,21 @@ def check_sheet(dxf, pdf, row, caxa=False, *, section=None):
             findings.extend(f"CIRCLE_PATTERN {pattern['id']}: {msg}" for msg in obs["findings"])
     cut = None
     if section is not None:
-        from section_review import review_section, HATCH
+        from section_review import review_section
         try:
             if section["drawing_no"] != number:
                 raise ValueError("cut profile belongs to another sheet")
-            errors = layer_issues(parsed[0], {HATCH, OUTLINE_LAYER})
+            errors = layer_issues(parsed[0], {"hatch", "contour"}, profile=prof)
             if errors:
                 raise ValueError(", ".join(errors))
-            cut = review_section(parsed[1], section, pdf)
+            cut = review_section(parsed[1], section, pdf, profile=prof)
         except (ValueError, RuntimeError, IndexError, KeyError) as exc:
             cut = {"status": "FAIL", "reason": str(exc)}
             findings.append(f"AXIAL_SECTION {number}: {exc}")
-    return {"drawing_no": number, "patterns": patterns, "leaders": leaders, "section": cut,
+    return {"drawing_no": number, "profile": prof.name, "profile_status": prof.profile_status,
+            "pdf_mode": ink.get("pdf_mode", result.get("pdf_mode", "ocg_layers")),
+            "unaudited_roles": result.get("unaudited_roles", []),
+            "patterns": patterns, "leaders": leaders, "section": cut,
             "view_inserts_checked": len(views), "through_holes": holes, "mode": row["mode"], "paper": row["paper"],
             "dxf_title": dx, "pdf_title": printed, "pdf_outline": ink, "dimensions": result["native_dims"],
             "projection_pairs": len(result["projection_checks"]),
@@ -476,7 +580,8 @@ def summarize_release(result):
     return summary
 
 
-def release(directory, spec, caxa=False, sheet=None, sections=None):
+def release(directory, spec, caxa=False, sheet=None, sections=None, *, profile=None):
+    prof = profile if profile == "auto" else dp.resolve_profile(profile)
     rows = check_spec(spec)
     selected_no = None
     target_rows = rows
@@ -530,7 +635,7 @@ def release(directory, spec, caxa=False, sheet=None, sections=None):
                     findings.append(f"FINGERPRINT_MISMATCH: {path.name}")
         try:
             checked = check_sheet(files[".dxf"], files[".pdf"], row, caxa,
-                                  section=sections.get(row["drawing_no"]))
+                                  section=sections.get(row["drawing_no"]), profile=prof)
         except (OSError, ValueError, RuntimeError, KeyError, IndexError) as exc:
             if dwg_issue:
                 findings.append(f"{stem}: {dwg_issue}")
@@ -570,10 +675,12 @@ def main():
                         help="check only one declared sheet (partial 2D check, never PASS_2D_PREFLIGHT)")
     parser.add_argument("--summary", action="store_true",
                         help="emit compact summary JSON without per-sheet verbose evidence")
+    dp.add_profile_args(parser)
     args = parser.parse_args()
     try:
+        prof = dp.profile_from_args(args)
         result = release(args.directory.resolve(), load_manifest(args.manifest),
-                         args.caxa_compat, sheet=args.sheet)
+                         args.caxa_compat, sheet=args.sheet, profile=prof)
     except (OSError, ValueError, OverflowError) as exc:
         parser.error(str(exc))
     output = summarize_release(result) if args.summary else result

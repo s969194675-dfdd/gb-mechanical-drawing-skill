@@ -7,12 +7,7 @@
    - Verify functional tolerances; never over-tolerance non-mating rubber/clearance surfaces (e.g., redundant runout frames).
    - Consult [GB/T Standards & Pitfalls Reference](gb_standards_and_pitfalls.md) for part-drawing clauses and [GB/T Assembly Drawing Playbook](assembly_drawing_gbt.md) whenever authoring, reviewing, or redrawing A3/A2/A1/A0 mechanical assembly drawings (`装配图`).
 
-2. **Assembly Drawing (`装配图`) Specific Rules (`GB/T 4458.2` / `10609.1` / `10609.2` + Gate-0~Gate-5 DRC)**
-   - **Minimal Clean Views**: Show only the essential First-Angle orthographic overall assembly views (Front/Top/Left, zero `"主视图"`/`"左视图"`/`"俯视图"` captions); avoid redundant isometric views, duplicate tilt-posture copies (use `05_细双点画线_假想` phantom lines if motion limits are shown), or text-heavy mini-section walls.
-   - **Preferred Scale & 2∶1 Hierarchy**: Select a preferred GB/T 14690 scale (`1:1`, `1:2`, `1:5`, `1:10`) for 55–75% balanced sheet utilization; place authentic 3D-projected or authored view geometry on `01_粗实线_轮廓` (NEVER Layer `0`) with strict `2∶1` (`0.50 / 0.25 mm`) lineweights.
-   - **Standard `180×56 mm` Title Block + Bottom-Up `180 mm` BOM**: Strictly follow `GB/T 10609.1-2008` and `GB/T 10609.2-2009` (`bom_table_gb10609(..., mode="6col"|"7col")`, single `GB_FS` Long-FangSong `0.707` font, zero YaHei, includes `材料` column, thin top border on BOM, zero duplicate floating index tables). Keep all views and dimensions strictly OUTSIDE the Title Block and BOM zone!
-   - **Item Balloons (`GB/T 4458.2-2003`)**: Strict 1-to-1 BOM parity, filled dots (`•`) inside solid contours (arrows ONLY on thin parts/gaskets), zero leader crossings, clockwise aligned shelves, numeral height **1–2 GB grades larger** than dim text (`5.0/7.0 mm` vs `3.5 mm`), and `item_leader_common_gb4458()` common leaders (`公共指引线`) for stacked fastener groups.
-   - **Four-Category Dimensions**: Include real Overall Envelope (`外形总尺寸`), Installation (`安装尺寸`), verified Mating/Positioning (`装配尺寸`, using `fmt_fit("%%c20", "H7", "k6")`), and Performance/Spec (`性能规格尺寸`) dimensions — verify all four categories manually against the design brief.
+2. **Assembly Drawing (`装配图`) Specific Rules** — 详见 [明细栏与序号](assembly_drawing_gbt.md)：仅保留必要第一角总装视图（零标准视图名标注），采用首选比例与严格 2∶1 线宽，配置 `180×56` 标题栏与 `180 mm` 自下而上明细栏（含 `材料` 列、细实线顶边），序号与明细 1∶1 对应且字高大 1–2 级，紧固件组用 `item_leader_common_gb4458()`，四类尺寸核对设计依据。
 
 3. **Configure AutoCAD Layers, Fonts, Lineweights & Paper Strictly by GB/T**
    - Use [gb_cad_engine.py](../scripts/gb_cad_engine.py) (`GBDrawing(app, paper="A4"|"A4V"|"A3"|"A2"|"A1"|"A0")`).
@@ -35,11 +30,29 @@
    - **A3 (`420×297`, `a=25, c=5`), A2 (`594×420`, `a=25, c=10`), A1 (`841×594`, `a=25, c=10`), A0 (`1189×841`, `a=25, c=10`)**: Full `180×56 mm` standard title block (+ optional `180 mm` wide bottom-up BOM for assemblies).
    - Draw centering marks on all 4 frame midpoints (stop at outer border `c` where the title block covers the bottom midpoint).
 
-5. **High-Level Engineering Primitives in `gb_cad_engine.py`**
-   - **Dimensions**: `dim_linear(..., ted=False, text_pos=None)`, `dim_aligned(...)`, `dim_angular(..., ted=False, text_pos=None)`, `dim_diametric(...)`, `dim_radial(...)`, `dim_chamfer(...)`, `dim_half_diam(...)`, `dim_small_circle_diam(...)`, `fmt_asym(...)`, `fmt_fit(...)`, `callout(...)`, `callout_circle(...)`, `callout_counterbore(...)`, `callout_countersink(...)`.
-   - **Sections & Hatching**: `hatch_polygon(pts, angle_deg, scale, inner_loops=[...])` (supports both polygon loops and `((cx, cy), r)` circular islands!), `section_cut(...)`, `wavy_break(...)`, `detail_circle(...)`, `draw_view_title(...)`.
-   - **Mechanical Features**: `draw_ext_thread_stud(...)`, `draw_int_thread_hole(..., through=False)` (blind 120° drill cone or through), `draw_thread_plan(...)` (3/4 thin arc), `draw_counterbore_section(...)`, `pcd_holes(...)`, `slot(...)`, `draw_keyway_section(...)`, `draw_bearing_simplified(...)`, `draw_hex_bolt_head(...)`.
-   - **Annotations**: `datum(...)`, `gdt(...)` (all 13 ISO/GB/T 1182 symbols: `straight`, `flat`, `round`, `cylindricity`, `profile_line`, `profile_surface`, `parallel`, `perp`, `angularity`, `runout`, `total_runout`, `position`, `coaxial`/`concentricity`, `sym`), `roughness(..., face="top"|"bottom"|"left"|"right", remove=True|False|None)`, `unified_roughness_corner(..., remove=True|False|None)`, `draw_tech_notes(...)`, `bom_table_gb10609(..., mode="6col"|"7col")`, `item_leader_gb4458(...)`, `item_leader_common_gb4458(...)`.
+5. **High-Level Primitives & Minimal Runnable Example (`gb_cad_engine.py`)**
+   - **Dimensions**: `dim_linear(a, b, loc, scale_denom, vertical=False, ...)` (`loc` 为 `(x, y)` 二元组), `dim_aligned`, `dim_angular`, `dim_diametric(center, radius, angle_deg, leader_len, scale_denom, ...)` (`angle_deg` 为文字/引出线外伸方向，CCW 相对 `+X`), `dim_radial`, `dim_chamfer`, `dim_half_diam`, `dim_small_circle_diam`, `dim_thread_section`, `fmt_asym`, `fmt_fit`, `callout`, `callout_circle`, `callout_counterbore`, `callout_countersink`.
+   - **Sections / Features / Annotations**: `hatch_polygon(..., inner_loops=[...])`, `section_cut`, `wavy_break`, `detail_circle`, `draw_view_title`, `draw_ext_thread_stud`, `draw_int_thread_hole`, `draw_thread_plan`, `draw_counterbore_section`, `pcd_holes`, `slot`, `datum(attach_pt, out_dir, stem_len, letter)`, `gdt(target_pt, approach_dir, first_leg, horiz_dir, horiz_leg, symbol, tol_text, datums=())` (`horiz_dir` 为整型 `+1`/`-1`), `roughness(tip_pt, val, face="top"|"bottom"|"left"|"right", remove=True|False|None)`, `unified_roughness_corner(val)`（按字符串宽度自动内缩，避免越内框）, `draw_tech_notes`, `bom_table_gb10609`, `item_leader_gb4458`, `item_leader_common_gb4458`.
+   - **Minimal runnable snippet**（`save_and_plot` 兼容 `str | Path`，关闭前自动带重试恢复原始 `PDFSHX`）：
+     ```python
+     from gb_cad_engine import connect_autocad, GBDrawing
+     app = connect_autocad(visible=False)
+     with GBDrawing(app, paper="A3", a4_compact=False, font_profile="gbt_shx") as d:
+         d.draw_frame_and_titleblock("支架", "GB-P01", "Q235A", "1:1")
+         d.rect(70, 180, 150, 240)
+         d.circle((110, 210), 10.0)
+         d.circle_centerlines((110, 210), 10.0)
+         d.dim_linear((70, 180), (150, 180), (110, 168), scale_denom=1.0)
+         d.dim_linear((70, 180), (70, 240), (56, 210), scale_denom=1.0, vertical=True)
+         d.dim_diametric((110, 210), 10.0, angle_deg=35, leader_len=14, scale_denom=1.0)
+         d.datum((110, 180), (0, -1), stem_len=8.0, letter="A")
+         d.gdt((150, 225), (1, 0), first_leg=8.0, horiz_dir=1, horiz_leg=4.0,
+               symbol="perp", tol_text="0.02", datums=("A",))
+         d.roughness((130, 240), "Ra 3.2", face="top", remove=True)
+         d.unified_roughness_corner("Ra 12.5", remove=True)
+         d.draw_tech_notes(["未注公差按 GB/T 1804-m。"], (32, 52), width=80)
+         d.save_and_plot("out/part.dwg", "out/part.pdf", "out/part.dxf")
+     ```
 
 6. **Mandatory High-Frequency GB/T Geometry Rules (Review + Training Verified)**
    - **Monolithic vs. Welded Hatching (`GB/T 4457.5` / `GB/T 4458.6`)**: A single monolithic part MUST have identical 45° hatch direction & spacing across all cut regions with **zero** internal thick seam lines. **Longitudinal ribs/webs (`肋板`) cut along their symmetry plane are NOT hatched** (`GB/T 4458.6`). Whenever a section cuts through holes or bosses, ALWAYS draw the **visible rear contours** behind the cut plane.
@@ -50,17 +63,9 @@
    - **Surface Texture Orientation (`GB/T 131-2006` Clause 11.2.1)**: ONLY canonical `0°` (`top`) and `+90°` CCW (`left`) direct-on-surface V-hooks are permitted. `face="bottom"` and `face="right"` automatically draw an arrowed leader + horizontal shelf + canonical upright `0°` symbol. Use `remove=False` (inscribed circle) for non-machined cast/forged surfaces (`Ra 12.5`). Upper-right `其余` mark is `1.4×` view height.
    - **Datums & GD&T (`GB/T 1182-2018` / `GB/T 17851-2022`)**: Filled equilateral datum triangle **BASE sits flush** on feature outline or collinear dimension line; GD&T arrows strictly orthogonal (`0°/90°`) and routed **outside** hatched sections and extension lines.
 
-7. **Annotation Layout, Clear-Zone & Alignment Playbook (Rules L1–L10, layout heuristics)**
-   - **L1 — Centerline Exclusion Zone**: Keep `≥ 2.5–3.0 mm` clear margin between centerlines and roughness/GD&T boxes.
-   - **L2 — Outer Extension-Line Clearance**: Route external GD&T frames `≥ 3.0 mm` OUTSIDE the outermost linear dimension extension line, while keeping `≥ 5 mm` inside the inner frame border `(a, c, W-c, H-c)`.
-   - **L3 — Shelf-Attached GD&T Placement**: Never shoot a GD&T leader through callout text; hang below or extend the shelf past the text.
-   - **L4 — Arrowhead Keep-Out Radius**: Keep `≥ 4.0 mm` between section-cut arrows, datum triangles, GD&T arrows, and roughness leaders.
-   - **L5 — Single-Source Geometric Reference Variables**: Bind extension lines and anchors to exact Python geometry variables (`y_int`, not hardcoded numbers).
-   - **L6 — Zero Line-Through-Number & Datum-Letter Clearance (`GB/T 4458.4` 4.4.4)**: Explicitly set `text_pos` whenever AutoCAD pushes narrow-span text onto a line.
-   - **L7 — Datum-Box Clearance & Stacked-Tolerance Breathing Room**: Keep `dim_half_diam` `≥ 2.0 mm` clear of datum boxes (`[B]`).
-   - **L8 — Detail-View Break-Line Exclusion**: Pull detail-view dimensions outside wavy break lines.
-   - **L9 — Roughness Top-Bar & Extension-Line Clearance**: Keep `≥ 1.0 mm` white gap from adjacent walls/extension lines; for internal keyway bottoms, pull a thin extension line OUTSIDE the hatched cross-section before placing `Ra`.
-   - **L10 — Title-Block & BOM Exclusion Zone**: Reserve `(W - c - 180, c)` to `(W - c, bom_top_y + 10)` strictly for Title Block + BOM; never let view outlines, dimensions, or callouts invade this zone!
+7. **Annotation Layout & Clear-Zone Rules (L1–L10)**
+   - **L1–L4**：中心线与粗糙度/形位公差框保持 `≥ 2.5–3.0 mm`；外置形位公差距最外尺寸界线 `≥ 3.0 mm` 且距内图框 `≥ 5 mm`；GD&T 引线不得穿旁注文字；各类箭头间距 `≥ 4.0 mm`。
+   - **L5–L10**：尺寸界线绑定几何变量；窄跨度文字压线时显式设 `text_pos`；半剖直径距基准框 `≥ 2.0 mm`；局部放大标注拉出波浪线外；粗糙度顶横线距相邻线 `≥ 1.0 mm`（内部键槽底须引出剖面外）；标题栏与明细栏区 `(W-c-180, c)..(W-c, bom_top_y+10)` 严禁侵入。
 
 8. **Rule G2 · 多视图交叉复核**。遇肋、凸台、盲孔，记录观察方向、剖切深度和前后遮挡。先查源投影，或以 verify_3d_projection.py 生成体素采样，再用解析截面核对薄壁、交线、孔口和关键尺寸。训练样件曾把立柱画至任意高度，必须从母体和圆柱求相贯位置，依据视向判断交线。黑、蓝提示线不必逐条描摹。把实际打印图与初始设计依据并排检查，查看 render_inspection.py --proj-guides 辅助线。
     - **Legacy note**: sheets authored with the old `FangSong` + `ISO-25` setup are correctly flagged by the current audit (TTF `%%c`, DIMSTYLE font mismatch); do not edit delivered sheets just to silence this — re-author only on user request.

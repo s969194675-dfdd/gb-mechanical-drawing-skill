@@ -221,8 +221,50 @@ def extract(path):
     require(sha(path)==sig,'source changed')
     return model
 
-if __name__=='__main__':
-    ap=argparse.ArgumentParser(description=__doc__)
-    ap.add_argument('step',type=Path)
-    print(json.dumps(extract(ap.parse_args().step),indent=2,ensure_ascii=False,allow_nan=False))
+def _safe_step_summary(path: Path) -> dict | None:
+    try:
+        body = shape(path)
+        bound = bounds(body)
+        size = [round(b - a, 6) for a, b in zip(bound[:3], bound[3:])]
+        vol = GProp_GProps()
+        BRepGProp.VolumeProperties_s(body, vol)
+        face_counts: dict[str, int] = {}
+        for f in walk(body, TopAbs_FACE):
+            t = BRepAdaptor_Surface(TopoDS.Face_s(f)).GetType()
+            key = str(t).rsplit(".", 1)[-1].removeprefix("GeomAbs_").lower()
+            face_counts[key] = face_counts.get(key, 0) + 1
+        return {
+            "bounds_mm": bound,
+            "size_mm": size,
+            "volume_mm3": round(vol.Mass(), 6),
+            "face_counts": face_counts,
+            "cylinder_count": len(cylinders(body)),
+        }
+    except Exception:
+        return None
+
+
+if __name__ == '__main__':
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument('step', type=Path)
+    step_path = ap.parse_args().step
+    try:
+        data = extract(step_path)
+        data.setdefault("status", "OK")
+        print(json.dumps(data, indent=2, ensure_ascii=False, allow_nan=False))
+    except (ValueError, RuntimeError, OSError) as exc:
+        summary = _safe_step_summary(step_path) if step_path.is_file() else None
+        payload = {
+            "status": "UNSUPPORTED_TEMPLATE" if summary is not None else "INVALID_STEP",
+            "file": step_path.name,
+            "reason": str(exc) or type(exc).__name__,
+            "summary": summary,
+            "recommended_next": [
+                f"brep_summary.py {step_path.name}",
+                f"hlr_dump.py {step_path.name} --view front",
+                f"step_atlas.py {step_path.name} preview.pdf",
+            ],
+        }
+        print(json.dumps(payload, indent=2, ensure_ascii=False, allow_nan=False))
+        raise SystemExit(1)
 

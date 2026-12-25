@@ -211,3 +211,33 @@ def hex_envelope(path):
     return dict(kind=kind,flat_width=2*a,head=[l,h],segments=m['segments'],kernel_volume=C.Mass(),
                 volume_error=abs(m['volume']+hex_vol-(math.pi*a*a*(h-l) if kind=='hex_bore' else 0)-C.Mass()),
                 scope='GEOMETRY_ONLY')
+
+
+if __name__=='__main__':
+    import argparse
+    import json
+    ap=argparse.ArgumentParser(description=__doc__)
+    ap.add_argument('step',type=Path,help='Single coaxial turned or hex-headed STEP solid')
+    step_path=ap.parse_args().step
+    try:
+        try:
+            data=analyze(step_path)
+        except (ValueError,RuntimeError) as first_exc:
+            try:
+                data=hex_envelope(step_path)
+            except (ValueError,RuntimeError):
+                raise first_exc
+        data.setdefault('status','OK')
+        print(json.dumps(data,ensure_ascii=False,indent=2,allow_nan=False))
+    except (ValueError,RuntimeError,OSError) as exc:
+        payload=dict(
+            status='UNSUPPORTED_TURNED_PART',
+            file=step_path.name,
+            reason=str(exc) or type(exc).__name__,
+            recommended_next=[
+                f'brep_summary.py {step_path.name}',
+                f'hlr_dump.py {step_path.name} --view front',
+            ],
+        )
+        print(json.dumps(payload,ensure_ascii=False,indent=2,allow_nan=False))
+        raise SystemExit(1)

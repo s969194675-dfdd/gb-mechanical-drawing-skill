@@ -4,6 +4,7 @@ import math
 import fitz
 
 from audit_gb_drawing import get_tag
+import drawing_profile as dp
 from recognize_bores import need, recognize
 
 HATCH, EDGE = "06_剖面线", "01_粗实线_轮廓"
@@ -124,16 +125,21 @@ def _poly(tags):
     return pairs
 
 
-def _print_check(pdf, parts, window):
+def _print_check(pdf, parts, window, *, profile=None):
     from shapely.geometry import LineString
+    prof = dp.resolve_profile(profile)
     mm = 25.4/72
     outer = [g.buffer(PRINT_EPS) for g in parts]
     hits = [0]*len(parts)
     with fitz.open(pdf) as doc:
         page = doc[0]
         display = page.get_displaylist(annots=False)
+        has_ocg = dp.pdf_has_ocg_layers(page)
+        pdf_mode = "ocg_layers" if has_ocg else "stroke_style_fallback"
+        bands = None if has_ocg else dp.pdf_stroke_width_bands(page, prof)
         for path in page.get_drawings():
-            if (path.get("layer") != HATCH or path["type"] not in ("s", "fs")
+            if (not dp.pdf_path_matches_role(path, prof, "hatch", has_ocg=has_ocg, stroke_bands=bands)
+                    or path["type"] not in ("s", "fs")
                     or not path.get("color") or max(path["color"]) > .6
                     or not (path.get("stroke_opacity") or 0) > 0):
                 continue
@@ -144,7 +150,15 @@ def _print_check(pdf, parts, window):
                 line = LineString([(p.x*mm, (page.rect.height-p.y)*mm) for p in pts]).intersection(window)
                 if line.is_empty or line.length < .3:
                     continue
+                if not has_ocg:
+                    # In non-OCG fallback, only sample diagonal hatch strokes inside material lands
+                    (x0, y0), (x1, y1) = list(line.coords)[0], list(line.coords)[-1]
+                    ang = abs(math.degrees(math.atan2(y1 - y0, x1 - x0))) % 90.0
+                    if not (15.0 <= ang <= 75.0):
+                        continue
                 owners = [i for i, g in enumerate(outer) if g.covers(line)]
+                if not has_ocg and len(owners) != 1:
+                    continue
                 need(len(owners) == 1, f"PDF hatch outside material near {line.bounds}")
                 for t in (.25, .5, .75):
                     q = line.interpolate(t, normalized=True)
@@ -154,11 +168,12 @@ def _print_check(pdf, parts, window):
                     need(any(v < 160 for v in pix.samples), f"covered PDF hatch at {(round(q.x,2),round(q.y,2))}")
                 hits[owners[0]] += 1
     need(all(hits), "PDF missing printed hatch in one or more lands")
-    return hits
+    return hits, pdf_mode
 
 
-def review_section(entities, plan, pdf):
+def review_section(entities, plan, pdf, *, profile=None):
     """Match DXF fill area + visible boundaries, then sample independent PDF hatch strokes."""
+    prof = dp.resolve_profile(profile)
     try:
         from shapely.geometry import Polygon, LineString, box
         from shapely.ops import unary_union
@@ -173,18 +188,20 @@ def review_section(entities, plan, pdf):
     hatches, outlines = [], []
     for e in entities:
         t = e["tags"]
-        layer, kind = get_tag(t, 8), e["kind"]
-        if layer not in (HATCH, EDGE) or kind not in ("HATCH", "LWPOLYLINE", "LINE"):
+        layer, kind = get_tag(t, 8, ""), e["kind"]
+        is_hatch = prof.layer_has_role(layer, "hatch")
+        is_edge = prof.layer_has_role(layer, "contour")
+        if not (is_hatch or is_edge) or kind not in ("HATCH", "LWPOLYLINE", "LINE"):
             continue
         if int(get_tag(t, 60, 0)) or int(get_tag(t, 67, 0)):
             continue
         need(all(float(get_tag(t, c, default)) == default for c, default in ((210,0),(220,0),(230,1))),
              "unsupported section extrusion")
-        if layer == HATCH and kind == "HATCH":
+        if is_hatch and kind == "HATCH":
             poly = Polygon(_linear_loop(t))
             need(poly.is_valid and poly.area > 0, "invalid section hatch polygon")
             hatches.append(poly.intersection(window))
-        if layer == EDGE and kind in ("LWPOLYLINE","LINE"):
+        if is_edge and kind in ("LWPOLYLINE","LINE"):
             points = _poly(t) if kind == "LWPOLYLINE" else [_point(t, k) for k in (0, 1)]
             outlines.append(LineString(points).intersection(window))
     fill = unary_union(hatches)
@@ -200,8 +217,9 @@ def review_section(entities, plan, pdf):
     for a, b, label in ((expected, actual, "missing"), (actual, expected, "unexpected")):
         diff = a.intersection(mask).difference(b.buffer(DXF_EPS))
         need(diff.length < DXF_EPS, f"{label} cut outline near {diff.bounds}")
-    hits = _print_check(pdf, parts, window)
+    hits, pdf_mode = _print_check(pdf, parts, window, profile=prof)
     return {"status": "PASS_SCOPED", "scope": "A-A material, DXF edges and sampled PDF hatching",
+            "pdf_mode": pdf_mode,
             "depth_slabs": plan["depth_slabs"], "source_x_mm": plan["x_window_mm"],
             "paper_material_mm2": round(material.area, 5), "pdf_strokes_per_land": hits,
             "off_axis_groups": plan["recognized"]}

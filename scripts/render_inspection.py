@@ -21,6 +21,7 @@ from pathlib import Path
 
 import fitz
 from PIL import Image, ImageDraw, ImageFont
+import drawing_profile as dp
 
 
 def _load_font(size: int):
@@ -74,7 +75,7 @@ def _normalize_finding_bbox(item: dict) -> tuple[float, float, float, float] | N
 def _load_findings_for_pdf(findings_source: Path | dict | list | None, pdf_path: Path) -> list[dict]:
     if findings_source is None:
         return []
-    data = json.loads(Path(findings_source).read_text(encoding="utf-8")) if isinstance(findings_source, (str, Path)) else findings_source
+    data = json.loads(Path(findings_source).read_text(encoding="utf-8-sig")) if isinstance(findings_source, (str, Path)) else findings_source
     raw_items: list = []
     if isinstance(data, list):
         raw_items = data
@@ -154,14 +155,20 @@ def _overlay_findings(
     return Image.alpha_composite(base, overlay).convert("RGB")
 
 
-def _extract_feature_levels(dxf_path: Path, w_mm: float, h_mm: float):
-    """Extract horizontal Y levels and vertical X levels from 01_粗实线_轮廓 & 03_细虚线_不可见."""
-    from audit_gb_drawing import parse_dxf, get_tag
-    _, ents = parse_dxf(dxf_path)
+def _extract_feature_levels(dxf_path: Path, w_mm: float, h_mm: float, *, profile=None):
+    """Extract horizontal Y levels and vertical X levels from mapped contour & hidden roles."""
+    from audit_gb_drawing import get_tag
+    import sheet_normalize as sn
+    expand_all = profile not in (None, "gb_skill") and not (
+        isinstance(profile, dp.DrawingProfile) and profile.is_default_gb_skill
+    )
+    norm_dxf = sn.normalize_dxf(dxf_path, expand_all_inserts=expand_all)
+    tables, ents = norm_dxf.tables, norm_dxf.entities
+    ltab = dp.parse_layer_table(tables)
+    prof = dp.bind_profile(profile, tables, ents)
     ys, xs = [], []
     for e in ents:
-        ly = get_tag(e["tags"], 8, "0")
-        if ly not in ("01_粗实线_轮廓", "03_细虚线_不可见"):
+        if not (prof.entity_has_role(e, "contour", layer_table=ltab) or prof.entity_has_role(e, "hidden", layer_table=ltab)):
             continue
         k = e["kind"]
         t = e["tags"]
@@ -211,6 +218,7 @@ def render_pdf(
     proj_guides: bool = False,
     findings: Path | dict | list | None = None,
     finding_pad_mm: float = 18.0,
+    profile=None,
 ) -> dict[str, str]:
     pdf_path = Path(pdf_path)
     out_dir = Path(out_dir) if out_dir is not None else pdf_path.parent / "inspect_png"
@@ -235,7 +243,7 @@ def render_pdf(
     if proj_guides:
         dxf_path = pdf_path.with_suffix(".dxf")
         if dxf_path.is_file():
-            ys, xs = _extract_feature_levels(dxf_path, w_mm, h_mm)
+            ys, xs = _extract_feature_levels(dxf_path, w_mm, h_mm, profile=profile)
             gdpi = min(eff_dpi, 220)
             gpix = page.get_pixmap(dpi=gdpi, alpha=False)
             img = Image.frombytes("RGB", [gpix.width, gpix.height], gpix.samples)
@@ -322,7 +330,9 @@ def main():
     ap.add_argument("--findings", type=Path, default=None, help="Findings JSON from sheet_scan.py or custom list to overlay red boxes & numbered crops")
     ap.add_argument("--finding-pad", type=float, default=18.0, help="Crop padding around each finding in mm")
     ap.add_argument("--crop", action="append", default=[], help="name:x0,y0,x1,y1 (bottom-left mm)")
+    dp.add_profile_args(ap)
     args = ap.parse_args()
+    prof = dp.profile_from_args(args)
 
     crops = {}
     for spec in args.crop:
@@ -350,6 +360,7 @@ def main():
             proj_guides=args.proj_guides,
             findings=args.findings,
             finding_pad_mm=args.finding_pad,
+            profile=prof,
         )
         for k, v in outs.items():
             print(f"  [{k}] {v}")

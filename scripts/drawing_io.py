@@ -20,8 +20,8 @@ def open_pdf(path, document=None):
     yield document
 
 
-def iter_pairs(path: Path):
-    with path.open("r", encoding="utf-8-sig", errors="replace") as f:
+def iter_pairs(path: Path | str):
+    with Path(path).open("r", encoding="utf-8-sig", errors="replace") as f:
         while True:
             c = f.readline()
             if not c:

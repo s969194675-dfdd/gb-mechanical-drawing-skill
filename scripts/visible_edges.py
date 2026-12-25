@@ -1,5 +1,6 @@
 """Compare independent OCC visible edges or plane sections with printed and editable thick lines."""
 import math
+from pathlib import Path
 
 import fitz
 import numpy as np
@@ -8,7 +9,9 @@ from shapely.geometry import LineString, box
 from shapely.ops import unary_union
 
 import sheet_scan as sc
+import sheet_normalize as sn
 import step_views as sv
+import drawing_profile as dp
 from _common import require
 from edge_coverage import compare, _clip, ink_check, PT
 
@@ -78,44 +81,77 @@ def retained_section(body, offset, k, *, origin=XY, normal=(0, 0, 1), right=(1, 
     return projection(kept, offset, k, normal=normal, right=right)
 
 
-def dxf_lines(tables, entities):
-    layers = [e["tags"] for e in tables["LAYER"] if sc.get(e["tags"], 2) == LAYER]
-    require(len(layers) == 1, "missing or duplicate contour layer")
-    layer = layers[0]
-    require(int(sc.get(layer, 62, 7)) > 0 and not int(sc.get(layer, 70, 0)) & 1
-            and int(sc.get(layer, 290, 1)) == 1, "contour layer not printable")
+def dxf_lines(tables, entities, *, profile=None):
+    prof = dp.bind_profile(profile, tables, entities)
+    ltab = dp.parse_layer_table(tables)
+    if prof.entity_role_rules:
+        result = []
+        for e in entities:
+            t = e["tags"]
+            if int(sc.get(t, 67, 0)) or int(sc.get(t, 60, 0)):
+                continue
+            if not prof.entity_has_role(e, "contour", layer_table=ltab):
+                continue
+            line = sc.curve(e["kind"], t)
+            require(line is not None and line.is_valid, "unsupported outline: " + e["kind"])
+            result.append(line)
+        require(result, "missing contour entities for profile " + prof.name)
+        return result
+    layers = [e["tags"] for e in tables["LAYER"] if prof.layer_has_role(sc.get(e["tags"], 2), "contour")]
+    if prof.is_default_gb_skill:
+        require(len(layers) == 1, "missing or duplicate contour layer")
+    else:
+        require(len(layers) >= 1, "missing contour layer for profile " + prof.name)
+    by_name = {}
+    for layer in layers:
+        require(int(sc.get(layer, 62, 7)) > 0 and not int(sc.get(layer, 70, 0)) & 1
+                and int(sc.get(layer, 290, 1)) == 1, "contour layer not printable")
+        by_name[sc.get(layer, 2)] = layer
     result = []
     for e in entities:
         t = e["tags"]
-        if sc.get(t, 8) != LAYER or int(sc.get(t, 67, 0)):
+        lname = sc.get(t, 8)
+        if lname not in by_name or int(sc.get(t, 67, 0)):
             continue
         if int(sc.get(t, 60, 0)):
             continue
+        layer = by_name[lname]
         weight = int(sc.get(t, 370, -1))
         if weight == -1:
-            weight = int(sc.get(layer, 370, -1))
+            weight = int(sc.get(layer, 370, -3))
         style = sc.get(t, 6, "BYLAYER").upper()
         if style == "BYLAYER":
             style = sc.get(layer, 6, "").upper()
-        require(weight == 50 and style == "CONTINUOUS", "non-continuous or wrong lineweight")
+        require(weight in prof.dxf_contour_lineweights and style == "CONTINUOUS",
+                "non-continuous or wrong lineweight")
         line = sc.curve(e["kind"], t)
         require(line is not None and line.is_valid, "unsupported outline: " + e["kind"])
         result.append(line)
     return result
 
 
-def pdf_lines(page):
-    """Use the AutoCAD outline layer only. An extension, hatch or centerline cannot fill a gap."""
+def pdf_lines(page, *, profile=None, return_mode: bool = False):
+    """Use the mapped outline layer only; explicitly fall back to stroke style when PDF has no OCG layers."""
+    prof = dp.resolve_profile(profile)
+    w_lo, w_hi = prof.pdf_contour_width_mm
     require(not page.rotation, "rotated PDF needs explicit mapping")
+    has_ocg = dp.pdf_has_ocg_layers(page)
+    pdf_mode = "ocg_layers" if has_ocg else "stroke_style_fallback"
+    bands = None if has_ocg else dp.pdf_stroke_width_bands(page, prof)
     def paper(pt):
         return (pt.x / PT, (page.rect.height - pt.y) / PT)
     result = []
     for path in page.get_drawings():
-        if path.get("layer") != LAYER:
+        if not dp.pdf_path_matches_role(path, prof, "contour", has_ocg=has_ocg, stroke_bands=bands):
             continue
-        require(path["type"] == "s" and path.get("dashes") in ("[] 0", None)
-                and abs(path["width"] / PT - .50) < .035
-                and path["stroke_opacity"] >= .98, "unexpected outline stroke")
+        w_raw = path.get("width")
+        if has_ocg:
+            require(path["type"] == "s" and w_raw is not None and path.get("dashes") in ("[] 0", "", None)
+                    and w_lo <= (w_raw / PT) <= w_hi
+                    and path["stroke_opacity"] >= .98, "unexpected outline stroke")
+        else:
+            if path["type"] != "s" or (path.get("stroke_opacity") or 0) < .98:
+                continue
         for cmd, *pts in path["items"]:
             if cmd == "l":
                 xy = list(map(paper, pts))
@@ -136,7 +172,7 @@ def pdf_lines(page):
             if line.length > 0:
                 result.append(line)
     require(result, "no vector outline layer in print")
-    return result
+    return (result, pdf_mode) if return_mode else result
 
 
 def check_view(page, expected, editable, printed, *, margin=1.0):
@@ -152,11 +188,12 @@ def check_view(page, expected, editable, printed, *, margin=1.0):
                 dxf=dxf, pdf=pdf, ink=ink)
 
 
-def standard_check(path, model, dxf, parsed):
-    return check_body(sv.shape(path), model, dxf, parsed)
+def standard_check(path, model, dxf, parsed, *, profile=None):
+    return check_body(sv.shape(path), model, dxf, parsed, profile=profile)
 
 
-def check_body(body, model, dxf, parsed):
+def check_body(body, model, dxf, parsed, *, profile=None):
+    prof = dp.resolve_profile(profile)
     if model["measured"]["surface"] == "shaft":
         left, right = model["key"][:2]
         station = (left + right) / 2
@@ -173,16 +210,17 @@ def check_body(body, model, dxf, parsed):
             "axial_section": retained_section(body, (166,118), 2),
         }
         excluded = []
-    editable = dxf_lines(*parsed)
+    editable = dxf_lines(*parsed, profile=prof)
     with fitz.open(dxf.with_suffix(".pdf")) as document:
         require(len(document) == 1, "one sheet required")
         page = document[0]
-        printed = pdf_lines(page)
+        printed, pdf_mode = pdf_lines(page, profile=prof, return_mode=True)
         results = {key: check_view(page, edges, editable, printed) for key, edges in views.items()}
-    return dict(views=results, excluded=excluded, failed=[k for k,v in results.items() if not v["ok"]])
+    return dict(views=results, excluded=excluded, pdf_mode=pdf_mode,
+                failed=[k for k,v in results.items() if not v["ok"]])
 
 
-def inspect_projection(path, dxf, orientation, offset, scale, margin=1.0, cut_at=None):
+def inspect_projection(path, dxf, orientation, offset, scale, margin=1.0, cut_at=None, *, profile=None):
     """Read one external view or a full section using user-supplied paper coordinates of world zero."""
     require(len(offset) == 2 and all(math.isfinite(v) for v in offset), "view origin")
     require(math.isfinite(margin) and margin > 0, "view margin")
@@ -199,15 +237,28 @@ def inspect_projection(path, dxf, orientation, offset, scale, margin=1.0, cut_at
         require(math.isfinite(cut_at), "cut position")
         origin = tuple(cut_at * d for d in normal)
         edges = retained_section(body, offset, scale, origin=origin, normal=normal, right=right)
-    editable = dxf_lines(*sc.audit.parse_dxf(dxf))
+    dxf = Path(dxf)
+    expand_all = profile not in (None, "gb_skill") and not (
+        isinstance(profile, dp.DrawingProfile) and profile.is_default_gb_skill
+    )
+    norm_dxf = sn.normalize_dxf(dxf, expand_all_inserts=expand_all)
+    tables, ents = norm_dxf.tables, norm_dxf.entities
+    prof = dp.bind_profile(profile, tables, ents)
+    editable = dxf_lines(tables, ents, profile=prof)
     pdf = dxf.with_suffix(".pdf")
     with fitz.open(pdf) as doc:
         require(len(doc) == 1, "expected a single page")
         page = doc[0]
-        result = check_view(page, edges, editable, pdf_lines(page), margin=margin)
-    return dict(view=orientation, offset=offset, scale=scale, cut_at=cut_at,
-                step_sha256=sv.sha(path), dxf_sha256=sv.sha(dxf), pdf_sha256=sv.sha(pdf),
-                status="PASS_SCOPED" if result["ok"] else "REVIEW", result=result)
+        printed, pdf_mode = pdf_lines(page, profile=prof, return_mode=True)
+        result = check_view(page, edges, editable, printed, margin=margin)
+    out = dict(view=orientation, offset=offset, scale=scale, cut_at=cut_at,
+               profile=prof.name, profile_status=prof.profile_status, pdf_mode=pdf_mode,
+               step_sha256=sv.sha(path), dxf_sha256=sv.sha(dxf), pdf_sha256=sv.sha(pdf),
+               status="PASS_SCOPED" if (result["ok"] and not prof.is_partial) else "REVIEW",
+               result=result)
+    if norm_dxf.normalized:
+        out["normalization"] = norm_dxf.summary()
+    return out
 
 
 if __name__ == "__main__":
@@ -223,7 +274,11 @@ if __name__ == "__main__":
     cli.add_argument("--scale", type=float, required=True)
     cli.add_argument("--margin", type=float, default=1.0)
     cli.add_argument("--cut-at", type=float, help="Signed plane location along the selected view normal, in model mm")
+    dp.add_profile_args(cli)
     args = cli.parse_args()
-    output = inspect_projection(args.step, args.dxf, args.view, args.offset, args.scale, args.margin, args.cut_at)
+    output = inspect_projection(
+        args.step, args.dxf, args.view, args.offset, args.scale, args.margin, args.cut_at,
+        profile=dp.profile_from_args(args),
+    )
     print(json.dumps(output, ensure_ascii=False, indent=2, allow_nan=False))
     raise SystemExit(int(output["status"] != "PASS_SCOPED"))

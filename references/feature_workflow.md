@@ -6,9 +6,10 @@
 
 | 任务 | 入口 | 可下结论的范围 |
 |---|---|---|
+| 通用单实体全特征/投影 | [brep_summary.py](../scripts/brep_summary.py)、[hlr_dump.py](../scripts/hlr_dump.py) | 任意单实体平面/站位/外圆弧/通孔/局部圆柱壁与原生 `line`/`circle`/`arc` 投影及单平面剖切 |
 | 单实体特征分流 | [feature_inventory.py](../scripts/feature_inventory.py) | 单件或目录的几何检查，缺支持的特征保留在 review 中。多实体改用下方装配入口 |
-| 阶梯轴、平垫圈及六角端 | [turned_step.py](../scripts/turned_step.py)、[axis_profile.py](../scripts/axis_profile.py) | 正交轴向的完整圆柱内外壁、相邻台阶和过轴截面。六角端只给对边、轴段与体积记录 |
-| 交错孔、盲孔和阶梯孔 | [bore_probe.py](../scripts/bore_probe.py)、[bore_stack.py](../scripts/bore_stack.py) | 局部孔壁、开口端、截面和相邻轴段，不用零件总厚度猜孔深 |
+| 阶梯轴、平垫圈及六角端 | [turned_step.py](../scripts/turned_step.py)（支持 CLI）、[axis_profile.py](../scripts/axis_profile.py) | 正交轴向的完整圆柱内外壁、相邻台阶和过轴截面；非回转件返回结构化 JSON |
+| 交错孔、盲孔和阶梯孔 | [bore_probe.py](../scripts/bore_probe.py)、[bore_stack.py](../scripts/bore_stack.py) | 局部孔壁、开口端、截面和相邻轴段（含自描述 `diameter_mm`/`stage_details`/`angle_deg`） |
 | 圆弧开口和局部剖切 | [curved_cut.py](../scripts/curved_cut.py)、[mixed_step.py](../scripts/mixed_step.py)、[bore_details.py](../scripts/bore_details.py) | 在支持的模板中生成圆弧剖面、孔位和孔型断面。任意曲面或筋板仍要专项检查 |
 | 实例、代号和数量 | [product_tree.py](../scripts/product_tree.py)、[instance_bom.py](../scripts/instance_bom.py) | 读取单根产品树，将局部坐标逐级变换到装配坐标。叶节点应各含一个实体。代号为本次 STEP 导入的定义标识 |
 | 装配遮挡和接口 | [group_step.py](../scripts/group_step.py)、[interface_probe.py](../scripts/interface_probe.py) | 小装配的可见边、序号落点和几何接触。距离与共轴圆柱差仅为候选关系。装配规则见[原生模板](assembly_drawing_gbt.md) |

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import math
 from typing import Any
+import drawing_profile as dp
 
 LEADER_LAYER = "13_装配序号"
 BOM_LAYER = "10_文字与技术要求"
@@ -214,8 +215,10 @@ def _shape_ok(solids, marker, tip, shelf):
     return True
 
 
-def review_leaders(entities: Any, cfg: Any) -> dict[str, Any]:
+def review_leaders(entities: Any, cfg: Any, *, profile: Any = None) -> dict[str, Any]:
     """Review DXF leader callouts and BOM rows against cfg."""
+    ent_list = list(entities) if (entities is not None and not isinstance(entities, (str, bytes, dict)) and hasattr(entities, "__iter__")) else []
+    prof = dp.bind_profile(profile, None, ent_list)
     rows, (x_no, x_name, x_qty, y_first, pitch) = _parse_cfg(cfg)
 
     leader_entities: dict[int, dict[str, Any]] = {}
@@ -225,15 +228,7 @@ def review_leaders(entities: Any, cfg: Any) -> dict[str, Any]:
     leader_solids: list[dict[str, Any]] = []
     bom_mtexts: list[dict[str, Any]] = []
 
-    if entities is not None and not isinstance(entities, (str, bytes, dict)):
-        try:
-            iterator = iter(entities)
-        except TypeError:
-            iterator = iter(())
-    else:
-        iterator = iter(())
-
-    for idx, raw in enumerate(iterator):
+    for idx, raw in enumerate(ent_list):
         ent = _parse_entity(idx, raw)
         if ent is None or not isinstance(ent["layer"], str):
             continue
@@ -241,7 +236,7 @@ def review_leaders(entities: Any, cfg: Any) -> dict[str, Any]:
             continue
         layer = ent["layer"]
         kind = ent["kind"]
-        if layer == LEADER_LAYER:
+        if prof.entity_has_role(raw, "balloon"):
             leader_entities[idx] = ent
             if kind == "MTEXT" and ent["p0"] is not None and ent["text"] is not None:
                 leader_mtexts.append(ent)
@@ -252,8 +247,8 @@ def review_leaders(entities: Any, cfg: Any) -> dict[str, Any]:
             elif kind == "SOLID" and ent["p0"] is not None:
                 leader_solids.append(ent)
         elif (
-            layer == BOM_LAYER
-            and kind == "MTEXT"
+            prof.entity_has_role(raw, "text_notes")
+            and kind in ("MTEXT", "TEXT")
             and ent["p0"] is not None
             and ent["text"] is not None
         ):
@@ -415,3 +410,25 @@ def review_leaders(entities: Any, cfg: Any) -> dict[str, Any]:
         "matched": matched,
         "findings": findings,
     }
+
+
+if __name__ == "__main__":
+    import argparse
+    import json
+    from pathlib import Path
+    from _common import read_json as _read_json
+    from drawing_io import parse_dxf
+
+    import sheet_normalize as sn
+
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("dxf", type=Path)
+    ap.add_argument("cfg_json", type=Path)
+    dp.add_profile_args(ap)
+    args = ap.parse_args()
+    prof_arg = dp.profile_from_args(args)
+    norm_dxf = sn.normalize_dxf(args.dxf, expand_all_inserts=(prof_arg == "auto" or (isinstance(prof_arg, dp.DrawingProfile) and not prof_arg.is_default_gb_skill)))
+    prof = dp.bind_profile(prof_arg, norm_dxf.tables, norm_dxf.entities)
+    res = review_leaders(norm_dxf.entities, _read_json(args.cfg_json), profile=prof)
+    print(json.dumps(res, ensure_ascii=False, indent=2))
+    raise SystemExit(int(bool(res["findings"])))

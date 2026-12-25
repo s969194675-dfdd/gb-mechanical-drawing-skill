@@ -5,24 +5,25 @@ description: >-
   剖视后缘、内螺纹基本小径、孔位、投影、明细栏、图幅及打印。支持三维可见边与二维轮廓完整性核对、螺纹、键槽、大装配简化、STEP 装配树、明细和遮挡复核、回转件、混合孔系、实体三视图、复杂断面、尺寸完整性和重复标注核对、选视图、旋转剖、组合剖、多平面阶梯剖、任意边界局部剖、真实螺旋内螺纹、直径双箭头复核、受控修图、合成训练、单张复查和批量交付预检。
 ---
 
-# 机械制图与复核 v7.9.0
+# 机械制图与复核 v8.0.0
 
-先辨别任务，只读对应资料。用户问某条线的意义时，先定位图号、页码、视图和同一特征在其他视图中的表达，说明依据及可选画法。未经要求保留图纸。
+先辨别任务，只读对应资料。问及某条线意义时，先定位图号、页码、视图和同一特征在其他视图中的表达，说明依据及可选画法。未经要求保留图纸。
 
 ## ① 出图与改图
 
-用 [绘图流程和原语](references/authoring.md) 确认模板和任务，再按 [图层、符号与易错点](references/gb_standards_and_pitfalls.md) 复核。装配另查 [明细栏与序号](references/assembly_drawing_gbt.md)。自动找点、联合避让或回读原生剖切用 [图面排布](references/native_sheet.md)。
+用 [绘图流程和原语](references/authoring.md)（含最小 `GBDrawing` 可运行示例）确认模板与接口，再按 [图层、符号与易错点](references/gb_standards_and_pitfalls.md) 复核。装配另查 [明细栏与序号](references/assembly_drawing_gbt.md)。自动找点、联合避让或回读原生剖切用 [图面排布](references/native_sheet.md)。
 
-## ② STEP、三维几何与选视图
+## ② STEP、三维几何与选视图（区分通用路径 vs 窄模板）
 
-- 先用 [实体投影与尺寸链](references/step_workflow.md) 分流。轴、混合孔、小装配进入 [特征提取](references/feature_workflow.md)。螺纹、键槽、大装配进入 [结构表达与概览](references/production_workflow.md)。
-- 选视图、阶梯剖、完整圆过心双箭头及新图修复用 [视图决策](references/view_decisions.md)。轴向孔和剖面后缘用 [截面与排布](references/sections_and_layout.md)，相贯、斜孔和遮挡用 [解析求交](references/oblique_and_visibility.md)。
-- 圆盘旋转剖、组合剖和自定义边界局部剖见[复杂剖视](references/folded_sections.md)。用 STEP 和同名 JSON 固定剖切角、偏移段或局部窗口，先验证几何，再实绘和回读。
-- 多个平行剖切面、双波浪线局部剖或真实螺旋牙型用 [多平面剖视与螺旋实测](references/advanced_sections.md)。先核对剖切顺序和材料区域，真螺纹先测牙侧、螺距和旋向，再核对约定画法。孔板、标准轴套和真实螺纹须同时检查图面冲突、严格审计和几何结果。
+- **任意单实体通用零件（支架、箱体、异形板等）**：先用 `step_atlas.py` 速览，再用 **`brep_summary.py`** 提取全部平面/站位/外圆弧/通孔与局部圆柱壁（明确 `radius_mm`/`diameter_mm`/`sweep_deg`），用 **`hlr_dump.py`** 按第一角右手系导出原生 `line`/`circle`/`arc` 与单平面布尔剖切填充环，直接进入 `gb_cad_engine.py` 出图，最后用 `visible_edges.py` 校验可见边。
+- **窄族模板自动出图**（仅覆盖对应拓扑；不匹配时 CLI 返回结构化 JSON 引导转通用路径）：
+  - 通孔板/直槽导轨见 [实体投影与尺寸链](references/step_workflow.md)；回转件/混合孔/小装配见 [特征提取](references/feature_workflow.md)；螺纹/键槽/大装配见 [结构表达与概览](references/production_workflow.md)。
+  - 选视图、阶梯剖、直接标径用 [视图决策](references/view_decisions.md)；轴向孔和线性排布用 [截面与排布](references/sections_and_layout.md)；相贯/斜孔用 [解析求交](references/oblique_and_visibility.md)；旋转剖/组合剖/任意边界局部剖见 [复杂剖视](references/folded_sections.md)；多平面剖视与真实螺旋见 [多平面剖视与螺旋实测](references/advanced_sections.md)。
 
-## ③ 成图审计与交付门禁
+## ③ 成图审计与交付门禁（支持自定义与自动推断 Profile）
 
-全剖视图须检查剖切面后方仍可见的孔口和台阶边，移出断面只查截交轮廓。内螺纹分开核对设计单、小径粗线、大径细线、剖面线终点和尺寸落点。怀疑漏线、多线或圆角过渡有误时，先查 [三维可见边与二维轮廓](references/production_workflow.md) 的投影覆盖、断面和打印墨迹。查单条虚线或孔壁用 [特征复核](references/feature_checks.md)。整图用 [识别和冲突复核](references/sheet_review.md)。孔阵列和装配引线用 [投影探针](references/projection_probes.md)。有清单时执行 [发布检查](references/release_preflight.md) 核对声明的图号、指纹与源证据。
+- 核心审图链（`audit_gb_drawing`、`sheet_scan`、`visible_edges`、`direct_diameter`、`hole_projection`、`leader_check`、`pattern_projection`、`release_gate`）统一接入 **`--profile <gb_skill|solidworks|caxa|autocad_iso|auto>`** 与 **`--map <profile.json>`**（[drawing_profile.py](scripts/drawing_profile.py)），默认 `gb_skill` 保持向后兼容。`--profile auto` 不依赖图层名自动推断（兼容 ByLayer/ByEntity），低置信度自动降级 `PARTIAL_AUTO_PROFILE`；无 OCG 扁平 PDF 自动切入显式 `pdf_mode: "stroke_style_fallback"`；Paper Space+`VIEWPORT`、嵌套 `INSERT` 与放大图框由 [sheet_normalize.py](scripts/sheet_normalize.py) 自动归一化至 1:1 纸面 mm。未命中实体的角色显式上报 `unaudited_roles`，绝不静默通过。
+- 全剖须查剖切后方可见轮廓，移出断面只查截交轮廓。怀疑漏线/多线先查 [三维可见边与二维轮廓](references/production_workflow.md)；单条虚线/孔壁用 [特征复核](references/feature_checks.md)；整图冲突与自定义 Profile 映射见 [识别和冲突复核](references/sheet_review.md)；孔阵列与装配引线见 [投影探针](references/projection_probes.md)；整批清单核对见 [发布检查](references/release_preflight.md)。
 
 ## ④ 独立训练与盲测
 
@@ -80,14 +81,16 @@ PY="${GB_PYTHON:-python3}"
 
 | 常见任务 | 入口脚本与常用参数 | 依赖 |
 |---|---|---|
-| 单张 DXF/PDF 严格审图 | `$s/scripts/audit_gb_drawing.py <dxf> --strict --caxa-compat --no-write` | 基础 |
-| 批量发布门禁复核 | `$s/scripts/release_gate.py <dir> <manifest.json> --summary --caxa-compat`（单图加 `--sheet <drawing_no>`） | 基础 |
-| 全图文字压线与碰撞扫描 | `$s/scripts/sheet_scan.py <dxf_or_dir> --summary`（审图页加 `--html <new.html>`） | 基础 |
-| 整页与局部放大渲染（目检 / 红框定位） | `$s/scripts/render_inspection.py <pdf> --out-dir <dir> --proj-guides --findings <scan.json>` | 基础 |
+| 单张 DXF/PDF 严格审图 | `$s/scripts/audit_gb_drawing.py <dxf> --strict --caxa-compat --no-write [--profile <p\|auto> \| --map <m.json>]` | 基础 |
+| 批量发布门禁复核 | `$s/scripts/release_gate.py <dir> <manifest.json> --summary --caxa-compat [--sheet <no>] [--profile <p\|auto> \| --map <m.json>]` | 基础 |
+| 全图文字压线与碰撞扫描 | `$s/scripts/sheet_scan.py <dxf_or_dir> --summary [--html <new.html>] [--profile <p\|auto> \| --map <m.json>]`（支持多段图号） | 基础 |
+| 第三方 DXF 结构归一化预检 | `$s/scripts/sheet_normalize.py <dxf> [--expand-all-inserts]`（Paper Space+`VIEWPORT` / 嵌套 `INSERT` / 放大图框） | 基础 |
+| 整页与局部放大渲染（红框定位） | `$s/scripts/render_inspection.py <pdf> --out-dir <dir> --proj-guides --findings <scan.json>`（兼容 UTF-8 BOM） | 基础 |
 | 关键尺寸图模交叉校验 | `$s/scripts/critical_dimensions.py <root> <spec.json>` | 基础 |
-| 完整圆直接标径双箭头核对 | `$s/scripts/direct_diameter.py <dxf> '[[cx,cy,d]]' --scale <k>` | 基础 |
-| STEP 三视图速览 / 特征分流 | `$s/scripts/step_atlas.py <step_dir> <out.pdf>` / `$s/scripts/feature_inventory.py <part.step>` | OCP |
-| 三维可见边与二维轮廓比对 | `$s/scripts/visible_edges.py <step> <dxf> --view <dir> --offset <x> <y> --scale <k>` | OCP |
+| 完整圆直接标径双箭头与压线核对 | `$s/scripts/direct_diameter.py <dxf> '[[cx,cy,d(,count)]]' --scale <k> [--profile <p> \| --map <m.json>]` | 基础 |
+| 通用单实体 STEP 特征与 HLR/剖切提取 | `$s/scripts/brep_summary.py <part.step>` / `$s/scripts/hlr_dump.py <part.step> --view <dir> [--cut-at <mm>]` | OCP |
+| STEP 三视图速览 / 窄模板分流 | `$s/scripts/step_atlas.py <step_dir> <out.pdf>` / `$s/scripts/feature_inventory.py <part.step>` | OCP |
+| 三维可见边与二维轮廓比对 | `$s/scripts/visible_edges.py <step> <dxf> --view <dir> --offset <x> <y> --scale <k> [--cut-at <mm>] [--profile <p> \| --map <m.json>]` | OCP |
 | 旋转剖 / 组合剖 / 自定义局部剖 | `$s/scripts/section_sheet.py <step> --check` 或 `--dxf <dxf> --native <receipt>` | OCP |
 | 阶梯剖 / 局部剖 / 螺旋内螺纹复核 | `$s/scripts/offset_review.py <step> --dxf <dxf>` / `$s/scripts/stage_review.py <job.json>` | OCP |
 | CAXA 字体状态检查与打开 | `$s/scripts/caxa_bridge.py status` / `$s/scripts/caxa_bridge.py open <dwg>` | Windows |

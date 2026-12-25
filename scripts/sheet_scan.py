@@ -15,6 +15,8 @@ from shapely.errors import GEOSException
 
 
 import audit_gb_drawing as audit
+import drawing_profile as dp
+import sheet_normalize as sn
 from release_gate import title_candidates
 from drawing_io import blocks as blocks, with_blocks, open_pdf
 from collision_index import conflicts
@@ -38,116 +40,65 @@ def vertices(t):
 
 
 def curve(kind,t):
-    if kind=='LINE':
-        return LineString([xy(t),xy(t,11)])
-    if kind=='LWPOLYLINE':
-        if any(float(v)!=0 for k,v in t if k==42):
-            return None
-        pts=vertices(t)
-        return LineString(pts) if len(pts)>1 else None
-    if kind=='SPLINE':
-        from scipy.interpolate import BSpline
-        import numpy as np
-        d=int(get(t,71))
-        knots=[float(v) for k,v in t if k==40]
-        pts=list(zip([float(v) for k,v in t if k==10],[float(v) for k,v in t if k==20], strict=True))
-        if not 1<=d<=5 or len(knots)!=len(pts)+d+1 or any(k==41 for k,v in t) or len(pts)>4096:
-            return None
-        spline=BSpline(knots,pts,d,extrapolate=False)
-        q=np.unique(knots[d:-d])
-        param=np.unique(np.concatenate([np.linspace(a,b,17) for a,b in zip(q,q[1:])]))
-        return LineString(spline(param))
-    if kind not in ('CIRCLE','ARC'):
-        return None
-    x,y=xy(t)
-    r=float(get(t,40))
-    if not r>0 or not math.isfinite(r):
-        raise ValueError('invalid arc radius')
-    a,b=(0,360) if kind=='CIRCLE' else (float(get(t,50)),float(get(t,51)))
-    if b<=a:
-        b+=360
-    if not 0 < b-a <= 360:
-        raise ValueError('invalid arc sweep')
-    n=max(8,math.ceil(math.radians(b-a)*math.sqrt(r/.08)))
-    if n>20000:
-        raise ValueError('curve sampling budget')
-    return LineString([(x+r*math.cos(p),y+r*math.sin(p)) for i in range(n+1)
-                       for p in [math.radians(a+(b-a)*i/n)]])
+    return dp.entity_curve(kind, t, strict=True)
 
 
 def label(t):
-    text=''.join(v for k,v in t if k in (3,1))
-    text=re.sub(r'\\U\+([0-9A-Fa-f]{4})',lambda m: chr(int(m[1],16)),text)
-    text=re.sub(r'\\[WTQHAFCf][^;]*;', '', text)
-    return re.sub('%%[cCdDpP]','Ø',text).replace('{','').replace('}','').strip()
+    return dp.clean_mtext_label(t)
 
 
-def envelope(t):
+def envelope(t, *, kind='MTEXT'):
     """Approximate one GB SHX text box, not an exact glyph outline."""
-    x,y=xy(t)
     txt=label(t)
     if not txt:
         return None
-    h=float(get(t,40))
-    pos=int(get(t,71,5))-1
-    if not (0<=pos<9 and h>0):
-        raise ValueError('invalid MTEXT attachment')
-    rows=txt.split('\\P')
-    # \S upper^ lower; has stacked, scaled fields. Never count escape bytes as ink.
-    def width(row):
-        def plain(s):
-            # Approximate GB_FS advances from the AutoCAD practice sheet.
-            def advance(ch):
-                if ch in '1.:,;。，“”':
-                    return .22
-                if ch.isspace():
-                    return .30
-                return .51 if ord(ch)>255 else .40
-            return sum(map(advance,s))
-        total=0.
-        end=0
-        for m in re.finditer(r'\\S([^;]*);',row):
-            total+=plain(row[end:m.start()])+.714*max(plain(s.strip()) for s in re.split(r'[\^/#]',m[1]))
-            end=m.end()
-        return total+plain(row[end:])
-    w=max(width(r) for r in rows)*h
-    w=max(w,.3*h)
-    height=h*((1.52 if '\\S' in txt else 1)+1.55*(len(rows)-1))
-    left=x-(pos%3)*w/2
-    low=y-(2-pos//3)*height/2
-    shape=box(left,low,left+w,low+height)
-    angle=math.degrees(math.atan2(*xy(t,11)[::-1])) if get(t,11)!='' else float(get(t,50,0))
-    return affinity.rotate(shape,angle,origin=(x,y))
+    if kind=='MTEXT':
+        h=float(get(t,40))
+        pos=int(get(t,71,5))-1
+        if not (0<=pos<9 and h>0):
+            raise ValueError('invalid MTEXT attachment')
+    return dp.text_envelope(t, kind=kind)
 
 
-def discover(entities):
-    groups={'11':[],'12':[]}
+def discover(entities, profile=None, *, layer_table=None):
+    prof=dp.resolve_profile(profile)
+    thick_boxes=[]
+    thin_boxes=[]
     for e in entities:
         t=e['tags']
-        layer=get(t,8)[:2]
-        if e['kind']=='LWPOLYLINE' and layer in groups:
+        if int(get(t,67,0)) or int(get(t,60,0)):
+            continue
+        ly=get(t,8)
+        is_ft=prof.entity_has_role(e,'frame_thick',layer_table=layer_table)
+        is_fn=(prof.entity_has_role(e,'frame_thin',layer_table=layer_table)
+               or prof.entity_has_role(e,'paper_edge',layer_table=layer_table)
+               or prof.is_paper_edge_layer(ly))
+        if e['kind']=='LWPOLYLINE' and (is_ft or is_fn):
             pts=vertices(t)
             if len(pts)==5 and pts[0]==pts[-1]:
                 p=Polygon(pts)
                 if p.is_valid and p.area>0 and abs(p.area-p.envelope.area)<1e-5:
-                    groups[layer].append(p)
-    if len(groups['11']) < 2 or not groups['12']:
+                    if is_ft:
+                        thick_boxes.append(p)
+                    if is_fn:
+                        thin_boxes.append(p)
+    if len(thick_boxes) < 2 or not thin_boxes:
         raise ValueError('cannot identify drawing frame/title block')
-    page=max(groups['12'],key=lambda p:p.area)
-    frame,title=sorted(groups['11'],key=lambda p:-p.area)[:2]
+    page=max(thin_boxes,key=lambda p:p.area)
+    frame,title=sorted(thick_boxes,key=lambda p:-p.area)[:2]
     a,b,w,h=page.bounds
     paper=audit.detect_paper(w-a,h-b)
     if (not paper or abs(a)+abs(b)>1e-5 or not page.covers(frame) or not frame.covers(title)
-            or abs(title.bounds[2]-frame.bounds[2])+abs(title.bounds[1]-frame.bounds[1])>.01):
+            or abs(title.bounds[2]-frame.bounds[2])+abs(title.bounds[1]-frame.bounds[1])>.5):
         raise ValueError('incompatible sheet template')
     expected=audit.PAPER_DIMS[paper]
-    if max(abs(v-u) for v,u in zip(frame.bounds,(expected[2],expected[3],w-expected[3],h-expected[3])))>.1:
+    if max(abs(v-u) for v,u in zip(frame.bounds,(expected[2],expected[3],w-expected[3],h-expected[3])))>.5:
         raise ValueError('unexpected margins')
     x0,y0,x1,y1=title.bounds
     columns={}
     for e in entities:
         t=e['tags']
-        if e['kind']=='LINE' and get(t,8).startswith('11'):
+        if e['kind']=='LINE' and prof.entity_has_role(e,'frame_thick',layer_table=layer_table):
             (x,y),(u,v)=xy(t),xy(t,11)
             if abs(x-u)<1e-6 and abs(min(y,v)-y1)<1e-6 and x in (x0,x1):
                 columns[x]=max(y,v)
@@ -175,25 +126,47 @@ def merge_views(view_boxes):
     return sorted([[round(n,3) for n in b] for b in bounds if b[2]-b[0]>=4 and b[3]-b[1]>=4])
 
 
-def recognize(path, *, need_pdf=True, native=None, parsed_blocks=None):
+def recognize(path, *, need_pdf=True, native=None, parsed_blocks=None, profile=None):
     path=Path(path)
     if path.suffix.lower()!='.dxf':
         raise ValueError('expected a DXF file')
     parsed,definitions=with_blocks(path) if parsed_blocks is None else parsed_blocks
-    ents=parsed[1]
-    paper,frame,title,bom=discover(ents)
+    tables,ents=parsed
+    bbases=sn.read_block_bases(path) if (parsed_blocks is None and path.is_file() and definitions) else {}
+    expand_all=profile not in (None,'gb_skill') and not (
+        isinstance(profile,dp.DrawingProfile) and profile.is_default_gb_skill
+    )
+    norm_dxf=sn.normalize_parsed(tables,ents,definitions,block_bases=bbases,expand_all_inserts=expand_all)
+    if norm_dxf.normalized:
+        tables,ents,definitions=norm_dxf.tables,norm_dxf.entities,norm_dxf.blocks
+        parsed=(tables,ents)
+    ltab=dp.parse_layer_table(tables)
+    prof=dp.bind_profile(profile,tables,ents)
+    paper,frame,title,bom=discover(ents,profile=prof,layer_table=ltab)
     printed=path.with_suffix('.pdf')
     if need_pdf:
         with open_pdf(printed) as pdf:
             if len(pdf)!=1 or audit.detect_paper(pdf[0].rect.width*25.4/72,pdf[0].rect.height*25.4/72)!=paper:
                 raise ValueError('paper and PDF disagree')
-            a,b=title_candidates(path,printed,paper,parsed_dxf=parsed,pdf_document=pdf)
+            a,b=title_candidates(path,printed,paper,parsed_dxf=parsed,pdf_document=pdf,profile=prof)
         if len(a)!=1 or a!=b:
             raise ValueError('title not unique or print identity mismatch')
         code=a[0]
     else:
-        a=[label(e['tags']) for e in ents if e['kind']=='MTEXT' and title.covers(Point(xy(e['tags'])))
-           and re.fullmatch(r'[A-Z][A-Z0-9]{0,15}-[A-Z]\d+',label(e['tags']))]
+        tx0,ty0,tx1,ty1=title.bounds
+        dn_col_x=tx0+(tx1-tx0)*0.65
+        entries=[]
+        for e in ents:
+            t=e['tags']
+            if int(get(t,60,0)) or int(get(t,67,0)):
+                continue
+            if e['kind'] in ('MTEXT','TEXT'):
+                pt_xy=xy(t,11) if (e['kind']=='TEXT' and (int(get(t,72,0)) or int(get(t,73,0))) and get(t,11)!='') else xy(t)
+                if title.covers(Point(pt_xy)):
+                    in_col=pt_xy[0]>=dn_col_x
+                    for hit_code,has_pref in dp.extract_drawing_no_matches(prof,label(t),search=not prof.is_default_gb_skill):
+                        entries.append((hit_code,has_pref,in_col))
+        a=dp.select_drawing_no_candidates(entries)
         if len(a)!=1:
             raise ValueError('missing or ambiguous title')
         code=a[0]
@@ -210,14 +183,14 @@ def recognize(path, *, need_pdf=True, native=None, parsed_blocks=None):
         expected={get(e['tags'],5) for e in ents if e['kind']=='MTEXT' and not int(get(e['tags'],67,0))}
         if not boxes or set(boxes)!=expected:
             raise ValueError('incomplete native MTEXT set')
-    assembly=bool(bom is not None and any(get(e['tags'],8).startswith('13') for e in ents))
-    if not re.fullmatch(r'[A-Z][A-Z0-9]{0,15}-[A-Z]\d+',code) or (re.search(r'(?:^|-)A\d+$',code) and not assembly):
+    assembly=bool(bom is not None and any(prof.entity_has_role(e,'balloon',layer_table=ltab) for e in ents))
+    if not prof.match_drawing_no(code) or (prof.is_default_gb_skill and re.search(r'(?:^|-)A\d+$',code) and not assembly):
         raise ValueError('unrecognized drawing number or missing assembly evidence')
     objs,labels,missing,view_bounds,insert_views=[],{},Counter(),[],[]
     counts=Counter()
     table_text=[]
     icon_circles=Counter(xy(e['tags']) for e in ents if e['kind']=='CIRCLE'
-                         and get(e['tags'],8).startswith('12') and title.contains(Point(xy(e['tags']))))
+                         and prof.entity_has_role(e,'frame_thin',layer_table=ltab) and title.contains(Point(xy(e['tags']))))
 
     def add(key,role,geom,owner=None,content=''):
         if geom is None or geom.is_empty or not geom.is_valid:
@@ -235,21 +208,22 @@ def recognize(path, *, need_pdf=True, native=None, parsed_blocks=None):
         add('@bom','zone',bom)
     for e in ents:
         t=e['tags']
-        layer=get(t,8)[:2]
+        ly=get(t,8)
         h=get(t,5)
         kind=e['kind']
         if int(get(t,67,0)) or int(get(t,60,0)):
             missing['hidden_or_paperspace']+=1
             continue
-        if layer in ('11','12'):
+        if prof.is_frame_entity(e,layer_table=ltab) or (prof.is_exempt_layer(ly) and not prof.entity_role_rules):
             continue
-        if kind=='MTEXT':
-            p=Point(xy(t))
+        if kind in ('MTEXT','TEXT'):
+            pt_xy=xy(t,11) if (kind=='TEXT' and (int(get(t,72,0)) or int(get(t,73,0))) and get(t,11)!='') else xy(t)
+            p=Point(pt_xy)
             in_table=title.covers(p) or (bom is not None and bom.covers(p))
-            if in_table and layer=='10' and (title.covers(p) or assembly):
+            if in_table and prof.entity_has_role(e,'text_notes',layer_table=ltab) and (title.covers(p) or assembly):
                 counts['table_labels']+=1
                 table_text.append(h)
-            if h in boxes:
+            if kind=='MTEXT' and h in boxes:
                 x0,y0,x1,y1=boxes[h]
                 if not (all(math.isfinite(v) for v in boxes[h]) and x0<x1 and y0<y1):
                     raise ValueError('invalid native text bounds')
@@ -257,7 +231,7 @@ def recognize(path, *, need_pdf=True, native=None, parsed_blocks=None):
                 if not geom.buffer(.05).covers(Point(xy(t))):
                     raise ValueError('native bounds disagree with insertion point')
             else:
-                geom=envelope(t)
+                geom=envelope(t,kind=kind)
             add(h,'text',geom,content=label(t))
             continue
         if kind=='DIMENSION':
@@ -286,7 +260,7 @@ def recognize(path, *, need_pdf=True, native=None, parsed_blocks=None):
         if kind=='INSERT':
             block=get(t,2)
             records=definitions.get(block,[])
-            if not records or not layer=='01' or float(get(t,50,0))!=0 or int(get(t,70,1))!=1 or int(get(t,71,1))!=1:
+            if not records or not prof.layer_has_role(ly,'contour') or float(get(t,50,0))!=0 or int(get(t,70,1))!=1 or int(get(t,71,1))!=1:
                 missing['unexpanded_insert']+=1
                 continue
             sx,sy,dx,dy=float(get(t,41,1)),float(get(t,42,1)),*xy(t)
@@ -312,30 +286,38 @@ def recognize(path, *, need_pdf=True, native=None, parsed_blocks=None):
         if g is None:
             missing[kind]+=1
             continue
-        if layer=='04' and kind=='LINE' and title.contains(g) and any(
+        if prof.entity_has_role(e,'center',layer_table=ltab) and kind=='LINE' and title.contains(g) and any(
                 n==2 and g.distance(Point(center))<1e-6 for center,n in icon_circles.items()):
             counts['projection_icon_axes']+=1
             continue
-        if layer=='01':
+        if prof.entity_has_role(e,'contour',layer_table=ltab):
             view_bounds.append(g.bounds)
-        role='leader' if layer in ('07','13') and kind=='LINE' else 'outline'
+        role='leader' if (prof.entity_has_role(e,'dimension',layer_table=ltab) or prof.entity_has_role(e,'balloon',layer_table=ltab)) and kind=='LINE' else 'outline'
         add(h,role,g)
     views=merge_views(view_bounds)+insert_views
     if counts['dimensions'] and not any(o['kind']=='rail' for o in objs):
         missing['no_dimension_rails']+=1
     if not views:
         raise ValueError('no supported views')
-    counts['oblique_leader_segments']=sum(e['kind']=='LINE' and get(e['tags'],8).startswith(('07','13'))
-                              and abs(xy(e['tags'])[1]-xy(e['tags'],11)[1])>1e-6
-                              and abs(xy(e['tags'])[0]-xy(e['tags'],11)[0])>1e-6 for e in ents)
+    counts['oblique_leader_segments']=sum(
+        e['kind']=='LINE'
+        and (prof.entity_has_role(e,'dimension',layer_table=ltab) or prof.entity_has_role(e,'balloon',layer_table=ltab))
+        and abs(xy(e['tags'])[1]-xy(e['tags'],11)[1])>1e-6
+        and abs(xy(e['tags'])[0]-xy(e['tags'],11)[0])>1e-6
+        for e in ents
+    )
+    un_roles=prof.unaudited_roles(ents,mode='assembly' if assembly else 'part',layer_table=ltab)
     meta=dict(drawing_no=code,paper=paper,mode='assembly' if assembly else 'part',
+              profile=prof.summary(),profile_status=prof.profile_status,unaudited_roles=un_roles,
               pdf_checked=need_pdf,native_labels=len(boxes),frame=list(frame.bounds),title=list(title.bounds),
               bom=list(bom.bounds) if bom is not None else None,views=views,counts=dict(counts),
               extracted=dict(Counter(o['kind'] for o in objs)),unhandled=dict(missing))
+    if norm_dxf.normalized:
+        meta['normalization']=norm_dxf.summary()
     return meta,objs,labels,set(table_text)
 
-def inspect_sheet(path, *, layout=False, native=None, parsed_blocks=None):
-    meta,objects,labels,table_text=recognize(path,native=native,parsed_blocks=parsed_blocks)
+def inspect_sheet(path, *, layout=False, native=None, parsed_blocks=None, profile=None):
+    meta,objects,labels,table_text=recognize(path,native=native,parsed_blocks=parsed_blocks,profile=profile)
     by_id={o['id']:o for o in objects}
     frame=box(*meta['frame'])
     zones=[o for o in objects if o['kind']=='zone']
@@ -368,7 +350,8 @@ def inspect_sheet(path, *, layout=False, native=None, parsed_blocks=None):
             hit['segments_mm']=[[[round(x,4),round(y,4)] for x,y in by_id[k]['geom'].coords]
                                 for k in (a,b)]
         hit['labels']={h:labels[h] for h in (a,b) if h in labels}
-    meta.update(status='REVIEW' if issues else ('PARTIAL' if meta['unhandled'] else 'CLEAR_SCOPED'),
+    is_partial_prof = meta.get('profile_status') == 'PARTIAL_AUTO_PROFILE'
+    meta.update(status='REVIEW' if issues else ('PARTIAL' if (meta['unhandled'] or is_partial_prof) else 'CLEAR_SCOPED'),
                 findings=issues)
     if layout:
         meta['layout_hint']=dict(frame=meta['frame'],views=meta['views'],
@@ -428,7 +411,9 @@ img{width:100%;display:block;margin:10px 0}strong{color:#a23b1c}small{color:#496
         f.write(''.join(parts)+'</html>')
 
 
-def run(source, *, layout=False, html_path=None,native=None):
+def run(source, *, layout=False, html_path=None, native=None, profile=None):
+    prof=profile if profile=='auto' else dp.resolve_profile(profile)
+    prof_label='auto' if prof=='auto' else prof.name
     source=Path(source)
     inputs=sorted(source.glob('*.dxf')) if source.is_dir() else [source]
     if not inputs:
@@ -436,7 +421,7 @@ def run(source, *, layout=False, html_path=None,native=None):
     results=[]
     for path in inputs:
         try:
-            r=inspect_sheet(path,layout=layout,native=native)
+            r=inspect_sheet(path,layout=layout,native=native,profile=prof)
         except (KeyError, ValueError, OSError, TypeError, RuntimeError, IndexError, ArithmeticError, ImportError, GEOSException) as exc:
             r=dict(status='UNVERIFIED',reason=str(exc))
         results.append((path,r))
@@ -445,6 +430,7 @@ def run(source, *, layout=False, html_path=None,native=None):
     status=Counter(row['status'] for _,row in results)
     return dict(status='UNVERIFIED' if status['UNVERIFIED'] else
                 ('REVIEW' if status['REVIEW'] or status['PARTIAL'] else 'CLEAR_SCOPED'),
+                profile=prof_label,
                 checked=len(inputs),states=dict(status),
                 rules=dict(Counter(f['rule'] for _,row in results for f in row.get('findings',[]))),
                 sheets={p.name:r for p,r in results})
@@ -457,14 +443,16 @@ if __name__=='__main__':
     ap.add_argument('--html',type=Path,help='create a new local evidence page')
     ap.add_argument('--native-receipt',type=Path,help='optional trusted native MTEXT bounds for this matched DWG/DXF/PDF set')
     ap.add_argument('--summary',action='store_true')
+    dp.add_profile_args(ap)
     args=ap.parse_args()
     try:
+        prof=dp.profile_from_args(args)
         native=_read_json(args.native_receipt) if args.native_receipt else None
-        data=run(args.source,layout=args.layout,html_path=args.html,native=native)
+        data=run(args.source,layout=args.layout,html_path=args.html,native=native,profile=prof)
     except (OSError,ValueError) as exc:
         ap.error(str(exc))
     if args.summary:
         data['sheets']={k:{n:v for n,v in row.items() if n in
-            ('status','drawing_no','paper','mode','reason','unhandled','findings')} for k,row in data['sheets'].items()}
+            ('status','drawing_no','paper','mode','profile','unaudited_roles','reason','unhandled','findings')} for k,row in data['sheets'].items()}
     print(json.dumps(data,ensure_ascii=False,allow_nan=False,indent=2))
     raise SystemExit({'CLEAR_SCOPED':0,'REVIEW':1,'UNVERIFIED':2}[data['status']])

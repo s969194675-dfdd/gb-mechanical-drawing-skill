@@ -1,26 +1,23 @@
 # 从 STEP 到受检样图
 
-## 先选出口
+## 先选出口（通用零件 vs 窄族模板）
 
-本页为原三视图与通孔板路径。遇到轴类、六角头、盲孔、阶梯孔、开口圆弧或装配时，按 [特征提取和小装配](feature_workflow.md) 继续处理。此页的 MANUAL 与 PROJECTION_ONLY 只表示当前模板未覆盖。
-
-- 只需快速看实体或方向不明时，用 [step_atlas.py](../scripts/step_atlas.py) 一次生成三视图 PDF 和同名 JSON。每个有效单实体按第一角投影摆放，主视沿 +Y，俯视沿 −Z，左视沿 +X。各件各自缩放，保留原文件名、SHA256、视图外包误差、页号和格号。隐藏线按可见线去重。曲线离散弦差目标取 0.01 mm 与最长边的万分之一两者中较小者。预览不供量图或制造使用。
-- JSON 的 CANDIDATE 表示几何和版面符合当前模板，可继续尝试标注。PROJECTION_ONLY 仅供核对方向和遮挡。MANUAL 跳转人工复核。多实体先核对装配结构与视图需求，不自动拆开。单件遇到新孔型、圆角、外圆、未知拓扑或非轴对齐特征时，保留投影并记录原因。
-- 只抽查一个模型，用 [step_views.py](../scripts/step_views.py)。此入口输出拟标注的几何，不写图。确认 STEP 单位换算后的毫米值和坐标轴。按圆柱轴线、半径与轴向范围合并半圆面，另核对 HLR 完整圆、孔壁遮挡、真实体积。隐藏轮廓需同时查 HCompound 和 OutLineHCompound。没有全部通过则不给该件套用自动尺寸。
-- 本轮支持的自动出图为矩形单排等径通孔板、单孔水平安装片和带四孔法兰的直槽导轨。图幅及尺寸范围见 [solid_sheets.py](../scripts/solid_sheets.py)。训练图纸选 A4 或 A3、1∶1 或 2∶1。所有图框都按纸面 1∶1 打印。零件名、材料、公差、表面要求、基准与工艺必须另向设计依据核对。
-- 现有任意来源图，先走 [图纸识别](sheet_review.md) 和 [特征复核](feature_checks.md)。下述尺寸绑定只适用于已登记坐标和受支持基准集，缺来源或缺注册条件时不给完整性结论。
+- **通用单实体零件（任意支架、箱体、凸台、缺口弧等）**：先用 [step_atlas.py](../scripts/step_atlas.py) 快速预览三视图，再运行 **[brep_summary.py](../scripts/brep_summary.py)** 提取全量平面、三轴站位/壁厚、外圆弧、通孔与局部圆柱壁（含 `radius_mm`/`diameter_mm`/`sweep_deg`），用 **[hlr_dump.py](../scripts/hlr_dump.py)** 按第一角右手系导出原生 `line`/`circle`/`arc`（消除折线弦高差残段）及单平面布尔剖切填充环与后方可见边，随后用 `gb_cad_engine.py` 出图并以 `visible_edges.py` 校验。
+- **窄族模板自动出图**：[step_views.py](../scripts/step_views.py) 仅支持矩形单排等径通孔板、单孔安装片与四孔直槽导轨；遇非模板实体时 CLI 输出结构化 JSON（`status: "UNSUPPORTED_TEMPLATE"` + 几何摘要与通用入口建议），不抛裸堆栈。回转件、混合孔、小装配见 [特征提取和小装配](feature_workflow.md)。
+- 现有任意来源图，先走 [图纸识别](sheet_review.md)（支持 `--profile`/`--map`）与 [特征复核](feature_checks.md)。
 
 ## 本机用法
 
-本机 Python 3.12 依赖 PyMuPDF、Shapely、NumPy，操作 AutoCAD 另需 pywin32。STEP 依赖及解释器见 [环境说明](../SKILL.md)。仅在当前进程加入专用目录，不要求修改系统配置。下面先将 $s 设为本 Skill 根目录，在空闲的训练目录选择新文件名。
+先按 [环境说明](../SKILL.md) 设置 `$s`、`$py` 与 `GB_OCP_DIR`：
 
 ```powershell
-# 先按 SKILL.md 的环境说明设置 $py 和可选的 GB_OCP_DIR
 $s = '<path-to-this-skill>'; $src = "$s/scripts"
-$in = '<your-step-dir>'
-& $py -B "$src/step_atlas.py" $in './runs/projection_preview.pdf'
-$part = Join-Path $in '<part>.STEP'
-& $py -B "$src/step_views.py" $part
+$part = '<your-part.STEP>'
+& $py -B "$src/step_atlas.py" $part './runs/projection_preview.pdf'
+& $py -B "$src/brep_summary.py" $part
+& $py -B "$src/hlr_dump.py" $part --view front --out './runs/front.json'
+& $py -B "$src/hlr_dump.py" $part --view left --cut-at 0 --out './runs/secAA.json'
+& $py -B "$src/step_views.py" $part   # 窄模板检验；非模板返回结构化 JSON
 & $py -B "$src/regression_step.py"
 ```
 

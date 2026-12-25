@@ -23,7 +23,10 @@ from __future__ import annotations
 
 import math
 import time
+from collections.abc import Sequence
 from pathlib import Path
+
+Point2D = tuple[float, float] | Sequence[float]
 
 try:
     import pythoncom
@@ -166,6 +169,53 @@ def sanitize_gb_text(text: str, font_profile: str = "gbt_shx") -> str:
 from circle_geometry import line_circle_y as line_circle_y, tangent_to_circle as tangent_to_circle
 
 
+def _roughness_geometry(val: str, th: float) -> tuple[float, float, float, float]:
+    """Return (h1, h2, bar_len, txt_off) in paper mm for a GB/T 131-2006 roughness mark."""
+    if th <= 2.6:
+        return 2.2, 5.0, max(8.8, len(val) * 1.42 + 1.4), 1.95
+    if th <= 3.6:
+        return 3.2, 7.6, max(12.6, len(val) * 2.02 + 2.0), 2.85
+    return 4.6, 11.0, max(17.5, len(val) * 2.85 + 2.8), 4.05
+
+
+def compute_unified_roughness_layout(paper: str, a4_compact: bool, val: str) -> dict[str, float]:
+    """Compute paper-mm anchor positions for upper-right unified roughness mark without inner-frame overflow."""
+    spec = PAPER_SPECS[paper]
+    W, H, c = spec["w"], spec["h"], spec["c"]
+    compact = bool(a4_compact and paper in ("A4", "A4V"))
+    th = 3.5 if compact else 5.0
+    h1, h2, bar_len, _ = _roughness_geometry(val, th)
+    s3 = math.sqrt(3.0)
+    right_margin = 4.0 if compact else 5.0
+    x_end = W - c - right_margin
+    x_tip = x_end - (h2 / s3) - bar_len
+    y_top = H - c - (12.0 if compact else 16.0)
+    lbl_gap = 4.5 if compact else 6.0
+    x_lbl = x_tip - lbl_gap
+    dy_lbl = 3.6 if compact else 5.2
+    return {
+        "text_h": th,
+        "x_lbl": round(x_lbl, 4),
+        "y_lbl": round(y_top + dy_lbl, 4),
+        "x_tip": round(x_tip, 4),
+        "y_tip": round(y_top, 4),
+        "x_end": round(x_end, 4),
+        "inner_right_x": W - c,
+        "right_clearance_mm": round((W - c) - x_end, 4),
+    }
+
+
+def diametric_chord_points(
+    center: Point2D, radius: float, angle_deg: float
+) -> tuple[tuple[float, float], tuple[float, float]]:
+    """Return (ChordPoint, FarChordPoint) so AutoCAD AddDimDiametric extends LeaderLength along +angle_deg."""
+    rad = math.radians(angle_deg)
+    dx, dy = float(radius) * math.cos(rad), float(radius) * math.sin(rad)
+    chord_pt = (float(center[0]) + dx, float(center[1]) + dy)
+    far_pt = (float(center[0]) - dx, float(center[1]) - dy)
+    return chord_pt, far_pt
+
+
 # Standard GB/T 4457.4 layer schema (lineweights in 1/100 mm; strictly 2:1 = 50 / 25)
 LAYERS = [
     ("01_粗实线_轮廓", "Continuous", 50, 7),
@@ -260,6 +310,9 @@ class GBDrawing:
         self._section_keepouts = []
         self._entity_count = 0
         self._t_start = time.perf_counter()
+        self._pdfshx_orig: int | None = None
+        self._pdfshx_restored: bool = False
+        self._closed: bool = False
 
         # Proportional GB/T 14691 typography & annotation scales
         if self.a4_compact:
@@ -285,7 +338,71 @@ class GBDrawing:
 
         self.doc = app.Documents.Add("acadiso.dwt")
         self.ms = self.doc.ModelSpace
-        self._init_standards()
+        try:
+            self._init_standards()
+        except Exception:
+            try:
+                self.restore_pdfshx()
+            finally:
+                try:
+                    self.doc.Close(False)
+                    self._closed = True
+                except Exception:
+                    pass
+            raise
+
+    def __enter__(self) -> GBDrawing:
+        return self
+
+    def __exit__(self, exc_type, exc, tb) -> None:
+        try:
+            self.restore_pdfshx()
+        finally:
+            if not self._closed and exc_type is not None:
+                try:
+                    self.doc.Close(False)
+                    self._closed = True
+                except Exception:
+                    pass
+
+    def _read_pdfshx(self, doc) -> int | None:
+        for attempt in range(20):
+            try:
+                return int(doc.GetVariable("PDFSHX"))
+            except Exception as exc:
+                hres = getattr(exc, "hresult", None)
+                if attempt == 19 or (not isinstance(exc, AttributeError) and hres not in (-2147418111, -2147417846, -2147352567)):
+                    return None
+                time.sleep(0.25)
+        return None
+
+    def _write_pdfshx(self, doc, value: int) -> bool:
+        val_i2 = VARIANT(pythoncom.VT_I2, int(value)) if (VARIANT is not None and pythoncom is not None) else int(value)
+        for attempt in range(20):
+            try:
+                try:
+                    if not self.app.GetAcadState().IsQuiescent:
+                        time.sleep(0.25)
+                except Exception:
+                    pass
+                doc.SetVariable("PDFSHX", val_i2)
+                if int(doc.GetVariable("PDFSHX")) == int(value):
+                    return True
+            except Exception as exc:
+                hres = getattr(exc, "hresult", None)
+                if attempt == 19 or (not isinstance(exc, AttributeError) and hres not in (-2147418111, -2147417846, -2147352567)):
+                    return False
+                time.sleep(0.3)
+        return False
+
+    def restore_pdfshx(self) -> int | None:
+        """Safely restore AutoCAD's original global PDFSHX value before closing the document."""
+        if self._pdfshx_restored or self._pdfshx_orig is None or self._closed:
+            return self._pdfshx_orig
+        if self._write_pdfshx(self.doc, self._pdfshx_orig):
+            self._pdfshx_restored = True
+            return self._pdfshx_orig
+        return None
 
     def _set_layer(self, layer: str):
         """Switch ActiveLayer only when needed to avoid redundant per-entity COM round-trips."""
@@ -310,10 +427,9 @@ class GBDrawing:
         doc.SetVariable("DIMZIN", 8)
         # Export SHX text as clean searchable invisible text (no yellow comment popups in PDF readers,
         # and readable by PyMuPDF page.get_text('dict') for Layer-1 digit occlusion auditing!)
-        try:
-            doc.SetVariable("PDFSHX", 2)
-        except Exception:
-            pass
+        # Record the user's original PDFSHX so save_and_plot() / context exit restores it safely.
+        self._pdfshx_orig = self._read_pdfshx(doc)
+        self._write_pdfshx(doc, 2)
 
         # Load HIDDEN2 / CENTER2 / PHANTOM2 from acadiso.lin
         for lt in ("HIDDEN2", "CENTER2", "PHANTOM2"):
@@ -938,9 +1054,32 @@ class GBDrawing:
 
     # -------- GB/T 4458.4 Native Dimensions (Zero Fake Overrides) --------
 
-    def dim_linear(self, a, b, loc, scale_denom: float, vertical: bool = False,
-                   text_override: str | None = None, precision: int = 2, ted: bool = False,
-                   text_pos=None):
+    def dim_linear(
+        self,
+        a: Point2D,
+        b: Point2D,
+        loc: Point2D,
+        scale_denom: float,
+        vertical: bool = False,
+        text_override: str | None = None,
+        precision: int = 2,
+        ted: bool = False,
+        text_pos: Point2D | None = None,
+    ):
+        """Create a native GB/T 4458.4 horizontal or vertical rotated linear dimension.
+
+        Args:
+            a, b: Measured feature endpoints ``(x, y)`` in paper mm.
+            loc: Dimension-line anchor point ``(x, y)`` in paper mm (2-tuple, NOT a scalar).
+            scale_denom: Model-to-paper scale denominator (e.g. ``1.0`` for 1:1, ``2.0`` for 1:2, ``0.5`` for 2:1).
+            vertical: ``False`` for horizontal dimension, ``True`` for vertical dimension.
+            text_override: Optional override text (keep ``<>`` for real nominal, e.g. ``'%%c<>'``).
+            precision: Decimal places (default 2; trailing zeros trimmed by DIMZIN=8).
+            ted: ``True`` draws theoretically exact dimension frame box.
+            text_pos: Optional explicit ``(x, y)`` text position in paper mm.
+        """
+        if isinstance(loc, (int, float)) or not isinstance(loc, Sequence) or len(loc) < 2:
+            raise TypeError(f"dim_linear loc must be a 2D point (x, y), got {loc!r}")
         self._set_layer("07_尺寸标注")
         angle = math.pi / 2.0 if vertical else 0.0
         d = self.ms.AddDimRotated(P(*a), P(*b), P(*loc), angle)
@@ -1087,13 +1226,30 @@ class GBDrawing:
             th = self.dim_txt + 1.4
             self.rect(tx - tw / 2.0, dim_y + dy - th / 2.0, tx + tw / 2.0, dim_y + dy + th / 2.0, ly)
 
-    def dim_diametric(self, center, radius: float, angle_deg: float, leader_len: float,
-                      scale_denom: float, text_override: str | None = None, precision: int = 2):
+    def dim_diametric(
+        self,
+        center: Point2D,
+        radius: float,
+        angle_deg: float,
+        leader_len: float,
+        scale_denom: float,
+        text_override: str | None = None,
+        precision: int = 2,
+    ):
+        """Create a native two-arrow GB/T 4458.4 diametric dimension across a complete circle.
+
+        Args:
+            center: Circle center ``(cx, cy)`` in paper mm.
+            radius: Circle radius in paper mm (``real_diameter * scale / 2``).
+            angle_deg: Outward leader/text ray direction in degrees CCW from ``+X``
+                (AutoCAD extends ``leader_len`` outward from ChordPoint along ``+angle_deg``).
+            leader_len: Leader extension past the rim along ``angle_deg`` in paper mm (``0`` = auto).
+            scale_denom: Model-to-paper scale denominator (e.g. ``1.0`` for 1:1, ``2.0`` for 1:2).
+            text_override: Optional override text (e.g. ``'4×<>'``; never drop ``<>``).
+            precision: Decimal places (default 2).
+        """
         self._set_layer("07_尺寸标注")
-        rad = math.radians(angle_deg)
-        dx, dy = radius * math.cos(rad), radius * math.sin(rad)
-        p1 = (center[0] - dx, center[1] - dy)
-        p2 = (center[0] + dx, center[1] + dy)
+        p1, p2 = diametric_chord_points(center, radius, angle_deg)
         d = self.ms.AddDimDiametric(P(*p1), P(*p2), float(leader_len))
         self._entity_count += 1
         if abs(float(scale_denom) - 1.0) > 1e-6:
@@ -1149,9 +1305,25 @@ class GBDrawing:
 
     # -------- GB/T 1182-2018 & GB/T 17851-2022 Datum Symbol (BASE FLUSH ON FEATURE/DIM!) --------
 
-    def datum(self, attach_pt, out_dir, stem_len: float, letter: str,
-              elbow_dir=None, elbow_len: float = 0.0):
-        """Draw a genuine GB/T 1182-2018 datum symbol (equilateral filled triangle BASE flush on attach_pt)."""
+    def datum(
+        self,
+        attach_pt: Point2D,
+        out_dir: Point2D,
+        stem_len: float,
+        letter: str,
+        elbow_dir: Point2D | None = None,
+        elbow_len: float = 0.0,
+    ):
+        """Draw a GB/T 1182-2018 datum symbol (equilateral filled triangle BASE flush on ``attach_pt``).
+
+        Args:
+            attach_pt: Contact point ``(x, y)`` on feature outline or extension line in paper mm.
+            out_dir: Outward stem direction vector ``(dx, dy)`` (e.g. ``(0, -1)`` downward).
+            stem_len: Stem length from ``attach_pt`` in paper mm.
+            letter: Datum letter (e.g. ``'A'``, ``'B'``).
+            elbow_dir: Optional orthogonal turn direction ``(dx, dy)`` after ``stem_len``.
+            elbow_len: Optional orthogonal elbow length in paper mm.
+        """
         ux, uy = out_dir
         L = math.hypot(ux, uy)
         ux, uy = ux / L, uy / L
@@ -1201,8 +1373,33 @@ class GBDrawing:
         q2 = (tip[0] + ux * length - nx * (width / 2.0), tip[1] + uy * length - ny * (width / 2.0))
         self.solid_tri(tip, q1, q2, layer)
 
-    def gdt(self, target_pt, approach_dir, first_leg: float, horiz_dir: int,
-            horiz_leg: float, symbol: str, tol_text: str, datums=()):
+    def gdt(
+        self,
+        target_pt: Point2D,
+        approach_dir: Point2D,
+        first_leg: float,
+        horiz_dir: int,
+        horiz_leg: float,
+        symbol: str,
+        tol_text: str,
+        datums: Sequence[str] = (),
+    ) -> tuple[float, float, float, float]:
+        """Draw an orthogonal GB/T 1182-2018 GD&T feature control frame and return its ``(x0, y0, x1, y1)`` box.
+
+        Args:
+            target_pt: Arrowhead tip ``(x, y)`` on the controlled feature or extension line.
+            approach_dir: Leader departure vector ``(dx, dy)`` from ``target_pt`` (orthogonal, e.g. ``(0, 1)``).
+            first_leg: First leader leg length in paper mm.
+            horiz_dir: Integer direction ``+1`` (frame extends right) or ``-1`` (frame extends left) — NOT a tuple.
+            horiz_leg: Horizontal bend leg length in paper mm (``0.0`` to attach frame directly).
+            symbol: One of ``straight``, ``flat``, ``round``, ``cylindricity``, ``profile_line``,
+                ``profile_surface``, ``parallel``, ``perp``, ``angularity``, ``runout``,
+                ``total_runout``, ``position``, ``coaxial``, ``concentricity``, ``sym``.
+            tol_text: Tolerance value text (e.g. ``'0.02'`` or ``'%%c0.05'``).
+            datums: Optional sequence of datum reference strings (e.g. ``('A',)`` or ``('A', 'B')``).
+        """
+        if isinstance(horiz_dir, bool) or not isinstance(horiz_dir, int) or horiz_dir not in (-1, 1):
+            raise TypeError(f"gdt horiz_dir must be +1 or -1 (int), got {horiz_dir!r}")
         ux, uy = approach_dir
         L = math.hypot(ux, uy)
         ux, uy = ux / L, uy / L
@@ -1298,29 +1495,26 @@ class GBDrawing:
 
     # -------- GB/T 131-2006 Direct-On-Surface Texture Symbol (STRICTLY UNMIRRORED!) --------
 
-    def roughness(self, tip_pt, val: str, face: str = "top", remove: bool | None = True,
-                  text_h: float | None = None):
-        """Draw GB/T 131-2006 complete 60-degree surface texture symbol.
+    def roughness(
+        self,
+        tip_pt: Point2D,
+        val: str,
+        face: str = "top",
+        remove: bool | None = True,
+        text_h: float | None = None,
+    ):
+        """Draw a GB/T 131-2006 60-degree surface texture symbol (strictly unmirrored canonical 0/+90 deg).
 
-        remove:
-          - True: material removal required (closed triangle bar)
-          - False: material removal prohibited (inscribed circle inside V-hook)
-          - None: any process allowed (open basic V-hook)
+        Args:
+            tip_pt: Contact tip ``(x, y)`` on the surface or extension line in paper mm.
+            val: Roughness value string (e.g. ``'Ra 3.2'``, ``'Ra 12.5'``).
+            face: Surface side ``'top'``, ``'bottom'``, ``'left'``, or ``'right'``.
+            remove: ``True`` = material removal required; ``False`` = prohibited; ``None`` = any process.
+            text_h: Optional text height override in paper mm (default: template ``rough_view_h``).
         """
         ly = "09_表面结构"
         th = self.rough_view_h if text_h is None else float(text_h)
-        if th <= 2.6:
-            h1, h2 = 2.2, 5.0
-            bar_len = max(8.8, len(val) * 1.42 + 1.4)
-            txt_off = 1.95
-        elif th <= 3.6:
-            h1, h2 = 3.2, 7.6
-            bar_len = max(12.6, len(val) * 2.02 + 2.0)
-            txt_off = 2.85
-        else:
-            h1, h2 = 4.6, 11.0
-            bar_len = max(17.5, len(val) * 2.85 + 2.8)
-            txt_off = 4.05
+        h1, h2, bar_len, txt_off = _roughness_geometry(val, th)
 
         s3 = math.sqrt(3.0)
         x, y = tip_pt
@@ -1370,16 +1564,11 @@ class GBDrawing:
             self.roughness((x + lead_x, y), val, face="top", remove=remove, text_h=th)
 
     def unified_roughness_corner(self, val: str = "Ra 6.3", remove: bool | None = True):
-        """Draw upper-right corner unified roughness mark: 其余 ▽ Ra 6.3 (1.4x view size per GB/T 131-2006!)."""
-        W, H, c = self.spec["w"], self.spec["h"], self.spec["c"]
-        th = self.rough_corner_h
-        x_right = W - c - 4.0
-        y_top = H - c - (12.0 if self.a4_compact else 16.0)
-        dx_lbl = 22.5 if self.a4_compact else 31.0
-        dx_sym = 18.0 if self.a4_compact else 25.0
-        dy_lbl = 3.6 if self.a4_compact else 5.2
-        self.mtext("其余", (x_right - dx_lbl, y_top + dy_lbl), height=th, attach=6, layer="09_表面结构")
-        self.roughness((x_right - dx_sym, y_top), val, face="top", remove=remove, text_h=th)
+        """Draw upper-right corner unified roughness mark: 其余 ▽ Ra X (1.4x view size, dynamically fitted inside inner frame)."""
+        lay = compute_unified_roughness_layout(self.paper, self.a4_compact, val)
+        th = lay["text_h"]
+        self.mtext("其余", (lay["x_lbl"], lay["y_lbl"]), height=th, attach=6, layer="09_表面结构")
+        self.roughness((lay["x_tip"], lay["y_tip"]), val, face="top", remove=remove, text_h=th)
 
     # -------- GB/T 324-2008 Fillet Weld Symbol --------
 
@@ -1696,9 +1885,21 @@ class GBDrawing:
 
     # -------- Save DWG, DXF Readback & 1:1 Monochrome PDF Plot --------
 
-    def save_and_plot(self, dwg_path: Path, pdf_path: Path, dxf_path: Path | None = None,
-                      dwg_version: int = 64):
-        """Save DWG (60=AutoCAD 2013 DWG, 64=AutoCAD 2018 DWG), optional DXF, and 1:1 monochrome PDF."""
+    def save_and_plot(
+        self,
+        dwg_path: str | Path,
+        pdf_path: str | Path,
+        dxf_path: str | Path | None = None,
+        dwg_version: int = 64,
+    ):
+        """Save DWG (60=AutoCAD 2013, 64=AutoCAD 2018), optional DXF, and 1:1 monochrome PDF.
+
+        Accepts ``str`` or ``Path`` for all paths and automatically restores the original global
+        AutoCAD ``PDFSHX`` variable before closing the document.
+        """
+        dwg_path = Path(dwg_path)
+        pdf_path = Path(pdf_path)
+        dxf_path = Path(dxf_path) if dxf_path is not None else None
         dwg_path.parent.mkdir(parents=True, exist_ok=True)
         pdf_path.parent.mkdir(parents=True, exist_ok=True)
         if dwg_path.exists():
@@ -1707,44 +1908,48 @@ class GBDrawing:
             pdf_path.unlink()
 
         doc = self.doc
-        doc.Regen(1)
-
-        layout = doc.ModelSpace.Layout
-        layout.RefreshPlotDeviceInfo()
-        layout.ConfigName = "DWG To PDF.pc3"
-        media_names = set(layout.GetCanonicalMediaNames())
-        target_media = self.spec["media"]
-        plot_rot = 0
-        if target_media not in media_names:
-            alt = self.spec.get("alt_media")
-            if alt and alt in media_names:
-                target_media = alt
-                plot_rot = 1
-        layout.CanonicalMediaName = target_media
-        layout.StyleSheet = "monochrome.ctb"
-        layout.PlotWithPlotStyles = True
-        layout.PlotWithLineweights = True
-        layout.PlotRotation = plot_rot
-        layout.SetWindowToPlot(P2([(0.0, 0.0)]), P2([(self.spec["w"], self.spec["h"])]))
-        layout.PlotType = 4
-        layout.CenterPlot = True
-        layout.UseStandardScale = True
-        layout.StandardScale = 16  # 1:1
-
-        old_bg = doc.GetVariable("BACKGROUNDPLOT")
         try:
-            doc.SetVariable("BACKGROUNDPLOT", 0)
-            ok = doc.Plot.PlotToFile(str(pdf_path), "DWG To PDF.pc3")
-            assert ok, f"PlotToFile failed for {pdf_path}"
-        finally:
-            doc.SetVariable("BACKGROUNDPLOT", old_bg)
+            doc.Regen(1)
 
-        doc.SaveAs(str(dwg_path), dwg_version)
-        if dxf_path is not None:
-            dxf_path.parent.mkdir(parents=True, exist_ok=True)
-            if dxf_path.exists():
-                dxf_path.unlink()
-            doc.SaveAs(str(dxf_path), 65)
+            layout = doc.ModelSpace.Layout
+            layout.RefreshPlotDeviceInfo()
+            layout.ConfigName = "DWG To PDF.pc3"
+            media_names = set(layout.GetCanonicalMediaNames())
+            target_media = self.spec["media"]
+            plot_rot = 0
+            if target_media not in media_names:
+                alt = self.spec.get("alt_media")
+                if alt and alt in media_names:
+                    target_media = alt
+                    plot_rot = 1
+            layout.CanonicalMediaName = target_media
+            layout.StyleSheet = "monochrome.ctb"
+            layout.PlotWithPlotStyles = True
+            layout.PlotWithLineweights = True
+            layout.PlotRotation = plot_rot
+            layout.SetWindowToPlot(P2([(0.0, 0.0)]), P2([(self.spec["w"], self.spec["h"])]))
+            layout.PlotType = 4
+            layout.CenterPlot = True
+            layout.UseStandardScale = True
+            layout.StandardScale = 16  # 1:1
+
+            old_bg = doc.GetVariable("BACKGROUNDPLOT")
+            try:
+                doc.SetVariable("BACKGROUNDPLOT", 0)
+                ok = doc.Plot.PlotToFile(str(pdf_path), "DWG To PDF.pc3")
+                assert ok, f"PlotToFile failed for {pdf_path}"
+            finally:
+                doc.SetVariable("BACKGROUNDPLOT", old_bg)
+
+            doc.SaveAs(str(dwg_path), dwg_version)
+            if dxf_path is not None:
+                dxf_path.parent.mkdir(parents=True, exist_ok=True)
+                if dxf_path.exists():
+                    dxf_path.unlink()
+                doc.SaveAs(str(dxf_path), 65)
+        finally:
+            self.restore_pdfshx()
 
         doc.Close(False)
+        self._closed = True
         assert dwg_path.is_file() and pdf_path.is_file()

@@ -48,6 +48,6 @@ python -B "$s/scripts/dimension_layout.py" "$s/references/dimension_example.json
 水平尺寸使用候选 y，纵向尺寸使用候选 x。默认匹配紧凑 A4 模板。新建工作图后可先调用 `d.plan_linear_dimensions(requests, frame, obstacles)`，再用 `d.place_linear_dimensions(requests, frame, obstacles, scale_denom)` 生成原生线性尺寸。比例分母为实物长度除以纸面长度。先用 `section_cut` 绘制剖切符号，再调用排布器。绘图实例自动保留两端箭头和字母的禁入框。剖视名称、其他已有文字、图框及引出线须另给禁入框。独立脚本无法看到 CAD 会话，需自行提供所有障碍。自定义文字和公差标注仍由原有原语处理并复查。
 
 - 排布器检查框内空间、文字、箭头端点、尺寸线、尺寸界线与矩形禁入区。优先搜索可选位置少的尺寸，冲突时回退。允许垂直交叉的尺寸界线。结果为第一个可行解，不承诺全局最优。
-- NO_LAYOUT 表示本次候选无解，BUDGET 表示搜索未完成。两种情况都不写入尺寸。改变视图间距、候选层级或旋转方向后再试。不要压窄文字或改动测量点凑合。CAD 写入过程遇异常可能留下部分图元，因此请使用独立工作图。
+- `NO_LAYOUT` 表示本次候选无解，`BUDGET` 表示搜索未完成，均不写入尺寸，并在 `diagnostics` 字段列出每条受阻尺寸 ID、失配原因（`span_too_narrow`、`inside_feature_span`、`outside_frame`、`obstacle_collision` 含阻挡障碍索引与包围盒，或 `pairwise_rail_conflict` 冲突尺寸对），据此调整视图间距或候选层级。CAD 写入遇异常请使用独立工作图。
 - 保存后以引擎回传的句柄调用 `dimension_layout.check_readback(entities, requests, plan, scale_denom)`，核对线性方向、尺寸线、界线起点、名义值与文字锚点。真实字形、标注覆盖、箭头尖部、非矩形碰撞及工艺合理性仍需检查实际图纸和局部打印放大图。
 

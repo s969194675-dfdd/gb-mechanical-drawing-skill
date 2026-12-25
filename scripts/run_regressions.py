@@ -27,6 +27,8 @@ GROUPS = [
     "production",
     "advanced",
     "folded",
+    "profile",
+    "m2",
 ]
 
 
