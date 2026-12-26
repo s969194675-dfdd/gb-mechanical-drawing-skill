@@ -240,7 +240,7 @@ def _audit_print(ents, expected_paper, issues, mode, pdf_doc, profile: dp.Drawin
         tb_y1 = margin_c + (32.0 if is_a4 else 56.0)
         eff_mode = "part" if mode == "auto" else mode
         return _PrintFacts(
-            0.0, 0.0, paper, pw, ph, margin_a, margin_c, is_a4, tb_x0, tb_y1, eff_mode, tb_y1, 0, (), (), "no_page"
+            0.0, 0.0, paper, pw, ph, margin_a, margin_c, is_a4, tb_x0, tb_y1, eff_mode, tb_y1, 0, (), (), "no_page", 0
         )
     if len(pdf_doc) > 1:
         issues.append(f"PDF must be a single-page sheet, got {len(pdf_doc)} pages!")

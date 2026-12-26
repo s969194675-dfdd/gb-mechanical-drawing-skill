@@ -6,7 +6,7 @@
 [![Version](https://img.shields.io/badge/Version-v8.0.2-informational.svg)](pyproject.toml)
 [![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3776AB.svg)](pyproject.toml)
 [![Platforms](https://img.shields.io/badge/Platforms-macOS%20%C2%B7%20Linux%20%C2%B7%20Windows-lightgrey.svg)](pyproject.toml)
-[![Offline Regressions](https://img.shields.io/badge/Regressions-19%2F19%20groups%20(423%20tests)-brightgreen.svg)](scripts/run_regressions.py)
+[![Offline Regressions](https://img.shields.io/badge/Regressions-19%2F19%20groups%20(424%20tests)-brightgreen.svg)](scripts/run_regressions.py)
 [![CI](https://github.com/s969194675-dfdd/gb-mechanical-drawing-skill/actions/workflows/ci.yml/badge.svg)](https://github.com/s969194675-dfdd/gb-mechanical-drawing-skill/actions/workflows/ci.yml)
 
 **`gb-mechanical-drawing-skill`** 是面向 **GB/T 机械制图** 的开源 **Agent Skill + 确定性 Python 校验工具集**，覆盖「AutoCAD COM 出图 + STEP 三维校验 + 第三方 CAD 中立审图」全链路。核心审图与 19 组回归完全离线，支持 Codex CLI、Claude Code 与 Antigravity。
@@ -84,7 +84,7 @@ Agent 会按 [SKILL.md](SKILL.md) 任务路由自动串联脚本：
 以下用 `bash` 编写（Windows PowerShell 5.1 导出的 UTF-8 BOM 已由 `render_inspection.py` 原生兼容）：
 
 ```bash
-# 1. 离线核心回归（14/14 组，231 项）；启用 OCP 改 --all（19/19 组，423 项）
+# 1. 离线核心回归（14/14 组，232 项）；启用 OCP 改 --all（19/19 组，424 项）
 python -B scripts/run_regressions.py --no-ocp
 
 # 2. 单图只读审图（默认 gb_skill，第三方图用 --profile auto 或 --map <profile.json>）

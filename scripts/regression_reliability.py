@@ -10,6 +10,7 @@ from unittest.mock import patch
 
 import fitz
 from _synthetic_fixtures import build_release_package
+import audit_gb_drawing as audit
 import release_gate as gate
 import leader_check as leaders
 import drawing_profile as dp
@@ -181,6 +182,23 @@ class Reliability(unittest.TestCase):
     def test_unsupported_viewport(self):
         with self.assertRaisesRegex(ValueError, "UNSUPPORTED_VIEWPORT"):
             sn.normalize_parsed({}, [viewport(**{"340": "F3"})])
+
+    def test_zero_page_pdf_is_reported_not_accepted(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            pkg = build_release_package(Path(tmp))
+            part = pkg["manifest"]["sheets"][1]
+            dxf = pkg["drawings"] / (part["stem"] + ".dxf")
+            with audit.open_pdf(dxf.with_suffix(".pdf")) as empty:
+                empty.delete_page(0)
+                self.assertEqual(len(empty), 0)
+                for paper in ("auto", part["paper"]):
+                    with self.subTest(paper=paper):
+                        result = audit.audit_pair(dxf, dxf.with_suffix(".pdf"),
+                                                  expected_paper=paper, pdf_document=empty)
+                        self.assertIn("PDF has 0 pages; expected a single-page sheet!", result["issues"])
+                        self.assertGreater(result["issues_count"], 0)
+                        self.assertEqual(result["pdf_mode"], "no_page")
+                        self.assertEqual(result["unclassified_strokes"], 0)
 
     def test_pdf_mixed(self):
         with fitz.open() as doc:

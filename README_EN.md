@@ -6,7 +6,7 @@
 [![Version](https://img.shields.io/badge/Version-v8.0.2-informational.svg)](pyproject.toml)
 [![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3776AB.svg)](pyproject.toml)
 [![Platforms](https://img.shields.io/badge/Platforms-macOS%20%C2%B7%20Linux%20%C2%B7%20Windows-lightgrey.svg)](pyproject.toml)
-[![Offline Regressions](https://img.shields.io/badge/Regressions-19%2F19%20groups%20(423%20tests)-brightgreen.svg)](scripts/run_regressions.py)
+[![Offline Regressions](https://img.shields.io/badge/Regressions-19%2F19%20groups%20(424%20tests)-brightgreen.svg)](scripts/run_regressions.py)
 [![CI](https://github.com/s969194675-dfdd/gb-mechanical-drawing-skill/actions/workflows/ci.yml/badge.svg)](https://github.com/s969194675-dfdd/gb-mechanical-drawing-skill/actions/workflows/ci.yml)
 
 **`gb-mechanical-drawing-skill`** is an open-source **Agent Skill + deterministic Python toolkit** for **GB/T mechanical drawing**, uniting **AutoCAD COM drafting**, **STEP 3D checks**, and **profile-neutral DXF/PDF DRC** — 100% offline for Codex CLI, Claude Code, and Antigravity.
@@ -84,7 +84,7 @@ Prompt your agent directly — [SKILL.md](SKILL.md) routes the pipeline automati
 Windows PowerShell 5.1 UTF-8 BOM output is natively handled by `render_inspection.py`:
 
 ```bash
-# Core regressions (14/14, 231 tests; use --all with OCP for 19/19, 423 tests)
+# Core regressions (14/14, 232 tests; use --all with OCP for 19/19, 424 tests)
 python -B scripts/run_regressions.py --no-ocp
 
 # Single DXF/PDF read-only audit (gb_skill default, --profile auto, or --map <profile.json>)
