@@ -7,9 +7,9 @@ import json
 import math
 from pathlib import Path
 import re
-import fitz
 import drawing_profile as dp
 import sheet_normalize as sn
+from drawing_io import open_pdf
 from sheet_scan import audit, get, xy, blocks
 
 EPS=.01
@@ -63,9 +63,9 @@ def _mtext_ok(text,d,count):
     return bool(m and int(m.group(1))==count and abs(float(m.group(2))-d)<=EPS)
 
 
-def graphic(pdf):
+def graphic(pdf, pdf_document=None):
     arrows,lines=[],[]
-    with fitz.open(pdf) as doc:
+    with open_pdf(pdf, pdf_document) as doc:
         if len(doc)!=1: raise ValueError('single-page PDF required')
         page=doc[0]
         def millimeters(pt):
@@ -111,7 +111,7 @@ def spans(lines,a,b,tol):
     return False
 
 
-def check(path,expected,*,scale=1,profile=None, layout_name=None):
+def check(path,expected,*,scale=1,profile=None, layout_name=None, normalized=None, pdf_document=None):
     path=Path(path)
     if (isinstance(scale,bool) or not isinstance(scale,(int,float))
             or not (scale>0 and math.isfinite(scale)) or not expected
@@ -120,11 +120,11 @@ def check(path,expected,*,scale=1,profile=None, layout_name=None):
     targets=[_parse_target(item) for item in expected]
     if not targets:
         raise ValueError('supply expected [x,y,real diameter] or [x,y,real diameter,count] for all direct circular dimensions')
-    norm_dxf = sn.prepare_dxf(path, layout_name=layout_name)
+    norm_dxf = normalized.checked() if normalized is not None else sn.prepare_dxf(path, layout_name=layout_name)
     tables,entities,defs=norm_dxf.tables,norm_dxf.entities,norm_dxf.blocks
     ltab=dp.parse_layer_table(tables)
     prof=dp.bind_profile(profile,tables,entities)
-    triangles,lines=graphic(path.with_suffix('.pdf'))
+    triangles,lines=graphic(path.with_suffix('.pdf'),pdf_document)
     source=[e['tags'] for e in entities if e['kind']=='CIRCLE' and prof.entity_has_role(e,'contour',layer_table=ltab)]
     dims=[e['tags'] for e in entities if e['kind']=='DIMENSION' and int(get(e['tags'],70))&15==3]
     rows=[]

@@ -126,26 +126,28 @@ def merge_views(view_boxes):
     return sorted([[round(n,3) for n in b] for b in bounds if b[2]-b[0]>=4 and b[3]-b[1]>=4])
 
 
-def recognize(path, *, need_pdf=True, native=None, parsed_blocks=None, profile=None, layout_name=None):
+def recognize(path, *, need_pdf=True, native=None, parsed_blocks=None, profile=None, layout_name=None, normalized=None, pdf_document=None):
     path=Path(path)
     if path.suffix.lower()!='.dxf':
         raise ValueError('expected a DXF file')
-    parsed,definitions=with_blocks(path) if parsed_blocks is None else parsed_blocks
-    tables,ents=parsed
-    bbases=sn.read_block_bases(path) if (path.is_file() and definitions) else {}
-    expand_all=profile not in (None,'gb_skill') and not (
-        isinstance(profile,dp.DrawingProfile) and profile.is_default_gb_skill
-    )
-    norm_dxf=sn.normalize_parsed(tables,ents,definitions,block_bases=bbases,expand_all_inserts=expand_all,layout_name=layout_name).checked()
-    if norm_dxf.normalized:
-        tables,ents,definitions=norm_dxf.tables,norm_dxf.entities,norm_dxf.blocks
-        parsed=(tables,ents)
+    if normalized is None:
+        parsed,definitions=with_blocks(path) if parsed_blocks is None else parsed_blocks
+        tables,ents=parsed
+        bbases=sn.read_block_bases(path) if (path.is_file() and definitions) else {}
+        expand_all=profile not in (None,'gb_skill') and not (
+            isinstance(profile,dp.DrawingProfile) and profile.is_default_gb_skill
+        )
+        normalized=sn.normalize_parsed(tables,ents,definitions,block_bases=bbases,
+                                       expand_all_inserts=expand_all,layout_name=layout_name)
+    norm_dxf=normalized.checked()
+    tables,ents,definitions=norm_dxf.tables,norm_dxf.entities,norm_dxf.blocks
+    parsed=(tables,ents)
     ltab=dp.parse_layer_table(tables)
     prof=dp.bind_profile(profile,tables,ents)
     paper,frame,title,bom=discover(ents,profile=prof,layer_table=ltab)
     printed=path.with_suffix('.pdf')
     if need_pdf:
-        with open_pdf(printed) as pdf:
+        with open_pdf(printed,pdf_document) as pdf:
             if len(pdf)!=1 or audit.detect_paper(pdf[0].rect.width*25.4/72,pdf[0].rect.height*25.4/72)!=paper:
                 raise ValueError('paper and PDF disagree')
             a,b=title_candidates(path,printed,paper,parsed_dxf=parsed,pdf_document=pdf,profile=prof)
@@ -316,8 +318,9 @@ def recognize(path, *, need_pdf=True, native=None, parsed_blocks=None, profile=N
         meta['normalization']=norm_dxf.summary()
     return meta,objs,labels,set(table_text)
 
-def inspect_sheet(path, *, layout=False, native=None, parsed_blocks=None, profile=None, layout_name=None):
-    meta,objects,labels,table_text=recognize(path,native=native,parsed_blocks=parsed_blocks,profile=profile,layout_name=layout_name)
+def inspect_sheet(path, *, layout=False, native=None, parsed_blocks=None, profile=None, layout_name=None, normalized=None, pdf_document=None):
+    meta,objects,labels,table_text=recognize(path,native=native,parsed_blocks=parsed_blocks,profile=profile,layout_name=layout_name,
+        normalized=normalized,pdf_document=pdf_document)
     by_id={o['id']:o for o in objects}
     frame=box(*meta['frame'])
     zones=[o for o in objects if o['kind']=='zone']

@@ -10,6 +10,7 @@ from shapely.ops import unary_union
 
 import sheet_scan as sc
 import sheet_normalize as sn
+from drawing_io import open_pdf
 import step_views as sv
 import drawing_profile as dp
 from _common import require
@@ -219,7 +220,7 @@ def check_body(body, model, dxf, parsed, *, profile=None):
                 failed=[k for k,v in results.items() if not v["ok"]])
 
 
-def inspect_projection(path, dxf, orientation, offset, scale, margin=1.0, cut_at=None, *, profile=None, layout_name=None):
+def inspect_projection(path, dxf, orientation, offset, scale, margin=1.0, cut_at=None, *, profile=None, layout_name=None, normalized=None, pdf_document=None):
     """Read one external view or a full section using user-supplied paper coordinates of world zero."""
     require(len(offset) == 2 and all(math.isfinite(v) for v in offset), "view origin")
     require(math.isfinite(margin) and margin > 0, "view margin")
@@ -237,12 +238,12 @@ def inspect_projection(path, dxf, orientation, offset, scale, margin=1.0, cut_at
         origin = tuple(cut_at * d for d in normal)
         edges = retained_section(body, offset, scale, origin=origin, normal=normal, right=right)
     dxf = Path(dxf)
-    norm_dxf = sn.prepare_dxf(dxf, layout_name=layout_name)
+    norm_dxf = normalized.checked() if normalized is not None else sn.prepare_dxf(dxf, layout_name=layout_name)
     tables, ents = norm_dxf.tables, norm_dxf.entities
     prof = dp.bind_profile(profile, tables, ents)
     editable = dxf_lines(tables, ents, profile=prof)
     pdf = dxf.with_suffix(".pdf")
-    with fitz.open(pdf) as doc:
+    with open_pdf(pdf, pdf_document) as doc:
         require(len(doc) == 1, "expected a single page")
         page = doc[0]
         printed, pdf_mode = pdf_lines(page, profile=prof, return_mode=True)

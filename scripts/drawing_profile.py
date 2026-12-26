@@ -15,7 +15,7 @@ from pathlib import Path
 import re
 from typing import Any, Iterable
 
-from _common import read_json as _read_json
+from _common import strict_json as _read_json
 from drawing_io import get_tag
 
 ROLES: tuple[str, ...] = (
@@ -545,19 +545,25 @@ def _build_profile(spec: dict[str, Any], *, mode: str, preset_base: str | None) 
 
 
 def load_profile_map(map_path: Path | str, *, base_preset: str | None = None) -> DrawingProfile:
-    raw = _read_json(Path(map_path))
+    return profile_from_spec(_read_json(Path(map_path)), Path(map_path).stem, base_preset=base_preset)
+
+
+def profile_from_spec(raw, name="custom", *, base_preset=None) -> DrawingProfile:
+    """Compile a plain map. Draft envelopes are never accepted by review tools."""
+    if isinstance(raw, dict) and "approval" in raw:
+        raise ValueError("DRAFT profile: validate and export a reviewed map with profile_setup.py")
     if not isinstance(raw, dict):
         raise ValueError("profile map JSON must be an object")
     unknown = sorted(set(raw) - _ALLOWED_MAP_KEYS)
     if unknown:
         raise ValueError(f"unsupported keys in profile map JSON: {unknown}")
-    if "schema" in raw and raw["schema"] != 1:
+    if "schema" in raw and (type(raw["schema"]) is not int or raw["schema"] != 1):
         raise ValueError(f"unsupported profile map schema: {raw['schema']!r} (expected 1)")
 
     ext = raw.get("extends") if "extends" in raw else base_preset
     if ext is None:
         base_spec: dict[str, Any] = {
-            "name": raw.get("name") or Path(map_path).stem,
+            "name": raw.get("name") or name,
             "case_sensitive": bool(raw.get("case_sensitive", False)),
             "layers": {r: [] for r in ROLES},
             "paper_edge_layers": [],
@@ -588,7 +594,7 @@ def load_profile_map(map_path: Path | str, *, base_preset: str | None = None) ->
 
     merged = _merge_profile_spec(base_spec, raw)
     if "name" not in raw:
-        merged["name"] = Path(map_path).stem
+        merged["name"] = name
     return _build_profile(merged, mode="custom_map", preset_base=preset_base)
 
 

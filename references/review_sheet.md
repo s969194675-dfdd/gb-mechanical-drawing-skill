@@ -1,0 +1,56 @@
+# 单图综合复核与图层草案
+
+把 `$s` 设为本技能根目录，在样本目录运行。默认使用 `auto`。输入为 DXF 和同目录同名的单页 PDF。报告会带有图纸预览、图层名与原始诊断，按原图保密范围保存。目标须为新文件。
+
+```powershell
+python -B "$s/scripts/review_sheet.py" part.dxf --out result.json --html result.html
+python -B "$s/scripts/review_sheet.py" part.dxf --profile gb_skill --step ring.step --checks checks.json
+```
+
+- 退出码 0 表示 `CLEAR_SCOPED`，仅限实际检查的范围。1 表示有问题 `REVIEW` 或证据不完整 `PARTIAL`。2 表示输入配置、解析或输出错误。未指定输出文件时向标准输出写 JSON，错误写标准错误。
+- `checks` 分列严格审核、打印轮廓落墨、图面冲突及专项结果。未选择的项目为 `NOT_TESTED`。已请求但无法核验的项目为 `UNVERIFIED`。已检出的问题优先保留。`unaudited_roles` 列出没有核实的角色，某一角色也可能不适用于当前零件。不能用单图结果代替 [发布预检](release_preflight.md)。
+- `findings` 保留来源、规则、严重程度、原因和建议。HTML 支持按来源和严重程度筛选，点击有坐标的项可定位。坐标按纸面左下角、毫米计。旋转 PDF 不叠加定位框。PDF 缺失时仍可生成证据不足报告。
+- 多布局使用 `--layout-name`。只有 STEP 时提取模型摘要，投影仍未核验。检查指定视图需安装 OCP，提供模型世界原点在纸面的位置和比例，不做最佳拟合。`view` 可用 `front/top/left/right`，可选 `margin` 和剖切位置 `cut_at`。下面的示例仅适用于相同的几何与排布。
+
+```json
+{
+  "views": [
+    {"view":"front","offset":[140,223],"scale":1},
+    {"view":"top","offset":[140,110],"scale":1}
+  ],
+  "diameters":[[140,110,80],[140,110,32]],
+  "scale":1
+}
+```
+
+`diameters` 列出全部直接直径标注，每项为纸面圆心 x、y、实际直径和可选数量。顶层 `scale` 仅用于直径。可单独或合并传入发布清单单张图中的 `through_holes`、`leaders`、`patterns`。不要把整份发布清单作为 `--checks` 传入。原始模块的证据保存在 `checks.<模块>.result`。
+
+## 团队图层模板
+
+```powershell
+python -B "$s/scripts/review_sheet.py" --init-profile sample.dxf --out draft.json
+python -B "$s/scripts/profile_setup.py" validate draft.json --sample sample.dxf
+python -B "$s/scripts/profile_setup.py" compare draft.json --sample second.dxf
+python -B "$s/scripts/profile_setup.py" export draft.json --sample sample.dxf --confirm-reviewed --out company.json
+python -B "$s/scripts/review_sheet.py" part.dxf --map company.json
+```
+
+1. 查看 `evidence.inference` 的整体置信度、推断依据与 `coverage`。只编辑 `map`，保留 13 个角色键，核对图层、图号规则、标题栏和打印线宽。草案含样图图层信息，勿直接公开。
+2. 在相同模板的不同零件上比较实际命中数量。角色减少、同层多义、轮廓缺失或依赖实体分类时停止导出。混合图层保留 `auto` 或在 CAD 中分层后再建草案。低置信度草案停止导出。导出须使用原样图和原布局，工具重新推断并核对证据，跨样图仅比较。`DRAFT` 不能直接用于 `--map`。
+3. 人工确认后显式导出普通映射。`COMPARED` 只说明当前样图的映射比较未发现阻断项，不证明角色含义正确。`export` 不修改原草案。
+
+## 真实 CAD 回放
+
+`python -B "$s/scripts/cad_corpus.py" corpus.json` 在本机读取已固定指纹的样本。清单中路径相对于清单目录，所有输入均须指定实际 SHA256。`pdf` 必须是同名文件，缺失用例不填。另可绑定 `step`、`checks`、`mapping`。下面的占位符须替换为本地指纹。
+
+```json
+{"schema":1,"cases":[{"id":"collision",
+ "inputs":{"dxf":{"path":"collision.dxf","sha256":"DXF_SHA256"},
+           "pdf":{"path":"collision.pdf","sha256":"PDF_SHA256"}},
+ "expect":{"status":"REVIEW","checks":{"strict":"REVIEW","print":"CLEAR_SCOPED","layout":"REVIEW"},
+ "rules":["BASE_AUDIT","TEXT_LINE","UNAUDITED_ROLES"]}}]}
+```
+
+用人工已知的几何、错误和审核范围定义 `expect`。须列出全部已请求模块的状态和实际规则集合，回放执行精确比对，可增加 `profile_status`。退出码 0 表示符合预期，1 表示裁决有差异，2 表示输入或指纹错误。负例回放成功意味着预期问题被发现。
+
+本轮验证使用外径 80、内径 32、厚 30 mm 的独立圆环。模型坐标 z 为 −30 至 0 mm。样本覆盖 AutoCAD 正常输出、圆心压字、原点错位、SolidWorks 默认模板混层，另用派生样本检查仅 DXF 改层名、并层、去 PDF 图层标记、PDF 缺失、空白页和纯栅格页。原始 CAD 文件和模板留在本机，不随技能分发。未覆盖的厂商模板仍需独立验证。

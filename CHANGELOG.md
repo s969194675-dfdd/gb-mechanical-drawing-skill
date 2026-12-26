@@ -6,6 +6,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ---
 
+## [8.1.0] - 2026-12-26
+
+- Added single-sheet JSON and interactive HTML reports with scoped checks, input fingerprints, and explicit evidence gaps.
+- Added draft layer maps, comparison against sample DXFs, and manually confirmed export.
+- Added hash-pinned local CAD corpus replay and a regression group for the review workflow.
+- Shared normalized sheet data and PDF handles across the individual checks. Existing standalone commands remain available.
+
 ## [8.0.2] - 2026-12-26
 
 - 阵列超限、递归深度超限和全局实体预算耗尽时中止核验，普通块也计入非零基点。

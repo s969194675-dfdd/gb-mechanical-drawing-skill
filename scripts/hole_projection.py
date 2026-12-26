@@ -450,12 +450,13 @@ MAX_GAP = 1.6
 INK_DPI = 360
 
 
-def _print_issues(pdf_path, checks, holes, *, radial_eps=PLOT_EPS, profile=None):
+def _print_issues(pdf_path, checks, holes, *, radial_eps=PLOT_EPS, profile=None, pdf_document=None):
     """Require matching printed strokes and raster samples, without PDF comments."""
     import fitz
+    from drawing_io import open_pdf
     prof = dp.resolve_profile(profile)
     mm = 25.4 / 72
-    with fitz.open(str(pdf_path)) as doc:
+    with open_pdf(pdf_path, pdf_document) as doc:
         if len(doc) != 1:
             raise ValueError("expected a single-page PDF")
         page = doc[0]
@@ -577,7 +578,7 @@ def _print_issues(pdf_path, checks, holes, *, radial_eps=PLOT_EPS, profile=None)
         return pdf_mode
 
 
-def review_holes(parsed, pdf, holes, *, profile=None):
+def review_holes(parsed, pdf, holes, *, profile=None, pdf_document=None):
     tables, entities = parsed
     prof = dp.bind_profile(profile, tables, entities)
     ltab = dp.parse_layer_table(tables)
@@ -593,11 +594,11 @@ def review_holes(parsed, pdf, holes, *, profile=None):
                     or int(get_tag(ent, 290, 1)) == 0 for ent in entries):
                 raise ValueError(f"hole check needs printable layer for role {role} with compatible style")
     results = check_holes(entities, holes, profile=prof, layer_table=ltab)
-    _print_issues(pdf, results, holes, profile=prof)
+    _print_issues(pdf, results, holes, profile=prof, pdf_document=pdf_document)
     return results
 
 
-def review_printed_circles(pdf, patterns, *, profile=None):
+def review_printed_circles(pdf, patterns, *, profile=None, pdf_document=None):
     """One PDF pass for all declared visible circle groups. No wall inference."""
     prof = dp.resolve_profile(profile)
     checks, holes, owners = [], [], []
@@ -609,7 +610,7 @@ def review_printed_circles(pdf, patterns, *, profile=None):
             checks.append({"segments": [], "findings": []})
             owners.append(out[p["id"]])
     # Measured D4 curve endpoints deviate by up to .057 mm from nominal.
-    _print_issues(pdf, checks, holes, radial_eps=.08, profile=prof)
+    _print_issues(pdf, checks, holes, radial_eps=.08, profile=prof, pdf_document=pdf_document)
     for row, check in zip(owners, checks, strict=True):
         row["pdf_sampled"] += 1
         row["pdf_matched"] += int(not check["findings"])

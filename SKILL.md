@@ -4,7 +4,7 @@ description: >-
   用 AutoCAD COM 绘制 GB/T 机械零件图与装配图，提取并校验 STEP 三视图、剖视及可见边，执行 DWG/DXF/PDF 国标审图、第三方 CAD 图层自动识别、红框视觉复核与批量交付预检。
 ---
 
-# 机械制图与复核 v8.0.2
+# 机械制图与复核 v8.1.0
 
 按任务路由按需读文档，禁止预读无关说明。问及某线意义时，先定图号、页码、视图与跨视图对应再解释；未经要求保留原图。
 
@@ -13,7 +13,7 @@ description: >-
 | 任务 | 必读（仅读本行） | 明确不读 |
 |---|---|---|
 | 单零件出图（含通用 STEP） | [authoring.md](references/authoring.md) + [gb_standards_and_pitfalls.md](references/gb_standards_and_pitfalls.md) | `README.md`、`pitfalls_archive.md`、题库、装配、窄模板 |
-| 第三方单图 / 批量审图 | [sheet_review.md](references/sheet_review.md)（有清单加 [release_preflight.md](references/release_preflight.md)） | `README.md`、`pitfalls_archive.md`、出图原语、题库 |
+| 第三方单图 / 批量审图 | [综合审图与模板](references/review_sheet.md) 或 [sheet_review.md](references/sheet_review.md)（有清单加 [release_preflight.md](references/release_preflight.md)） | `README.md`、`pitfalls_archive.md`、出图原语、题库 |
 | 装配图 / 明细 / 引线孔阵 | 对应入口 + [assembly_drawing_gbt.md](references/assembly_drawing_gbt.md)（引线加 [projection_probes.md](references/projection_probes.md)） | `pitfalls_archive.md`、题库 |
 | 螺纹 / 键槽 / 大装配 / 窄模板 | 按特征单读 [production_workflow.md](references/production_workflow.md)、[feature_workflow.md](references/feature_workflow.md)、[step_workflow.md](references/step_workflow.md) 或 [feature_checks.md](references/feature_checks.md) | 未命中模板文档 |
 | 复杂剖 / 选视图 / 排布 | 单读 [folded_sections.md](references/folded_sections.md)、[advanced_sections.md](references/advanced_sections.md)、[view_decisions.md](references/view_decisions.md)、[sections_and_layout.md](references/sections_and_layout.md)、[oblique_and_visibility.md](references/oblique_and_visibility.md) 或 [native_sheet.md](references/native_sheet.md) | 未命中专项文档 |

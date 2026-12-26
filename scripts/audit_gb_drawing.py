@@ -2033,27 +2033,29 @@ def audit_pair(
 ):
     dxf_path = Path(dxf_path)
     pdf_path = Path(pdf_path)
-    tables, ents = parse_dxf(dxf_path) if parsed_dxf is None else parsed_dxf
-    if dxf_blocks is None and dxf_path.is_file():
-        try:
-            dxf_blocks = parse_blocks(dxf_path)
-        except ValueError:
-            dxf_blocks = {}
-    bbases = sn.read_block_bases(dxf_path) if (dxf_path.is_file() and dxf_blocks) else {}
-    paper_hint = None if expected_paper == "auto" else expected_paper
-    expand_all = profile not in (None, "gb_skill") and not (
-        isinstance(profile, dp.DrawingProfile) and profile.is_default_gb_skill
-    )
-    norm_dxf = normalized or sn.normalize_parsed(
-        tables,
-        ents,
-        dxf_blocks,
-        block_bases=bbases,
-        expand_all_inserts=expand_all,
-        expected_paper=paper_hint, layout_name=layout_name,
-    ).checked()
-    if norm_dxf.normalized:
-        tables, ents, dxf_blocks = norm_dxf.tables, norm_dxf.entities, norm_dxf.blocks
+    if normalized is not None:
+        norm_dxf = normalized.checked()
+    else:
+        tables, ents = parse_dxf(dxf_path) if parsed_dxf is None else parsed_dxf
+        if dxf_blocks is None and dxf_path.is_file():
+            try:
+                dxf_blocks = parse_blocks(dxf_path)
+            except ValueError:
+                dxf_blocks = {}
+        bbases = sn.read_block_bases(dxf_path) if (dxf_path.is_file() and dxf_blocks) else {}
+        paper_hint = None if expected_paper == "auto" else expected_paper
+        expand_all = profile not in (None, "gb_skill") and not (
+            isinstance(profile, dp.DrawingProfile) and profile.is_default_gb_skill
+        )
+        norm_dxf = sn.normalize_parsed(
+            tables,
+            ents,
+            dxf_blocks,
+            block_bases=bbases,
+            expand_all_inserts=expand_all,
+            expected_paper=paper_hint, layout_name=layout_name,
+        ).checked()
+    tables, ents, dxf_blocks = norm_dxf.tables, norm_dxf.entities, norm_dxf.blocks
     prof = dp.bind_profile(profile, tables, ents)
     issues: list[str] = []
 

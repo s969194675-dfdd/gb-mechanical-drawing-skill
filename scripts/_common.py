@@ -54,3 +54,19 @@ def finite(
     if not math.isfinite(number):
         raise ValueError(f"{name} must be finite")
     return value if preserve else number
+
+
+def strict_json(path):
+    """Reject ambiguous keys and non-finite literals in review configurations."""
+    def unique(items):
+        obj = {}
+        for k, v in items:
+            require(k not in obj, f"duplicate JSON key: {k}")
+            obj[k] = v
+        return obj
+
+    def invalid(value):
+        raise ValueError(f"invalid JSON number: {value}")
+
+    return read_json(path, object_pairs_hook=unique, parse_constant=invalid,
+                     parse_float=lambda value: finite(float(value)))

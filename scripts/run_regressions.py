@@ -30,6 +30,7 @@ GROUPS = [
     "profile",
     "m2",
     "reliability",
+    "review",
 ]
 
 
