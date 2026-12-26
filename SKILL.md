@@ -4,7 +4,7 @@ description: >-
   用 AutoCAD COM 绘制 GB/T 机械零件图与装配图，提取并校验 STEP 三视图、剖视及可见边，执行 DWG/DXF/PDF 国标审图、第三方 CAD 图层自动识别、红框视觉复核与批量交付预检。
 ---
 
-# 机械制图与复核 v8.0.1
+# 机械制图与复核 v8.0.2
 
 按任务路由按需读文档，禁止预读无关说明。问及某线意义时，先定图号、页码、视图与跨视图对应再解释；未经要求保留原图。
 
@@ -22,8 +22,8 @@ description: >-
 ## 核心工作流与审图口径
 
 - **通用 STEP vs 窄模板**：任意单实体走 `step_atlas.py` → `brep_summary.py` → `hlr_dump.py`（第一角右手系 `line`/`circle`/`arc` 与精确内孔剖切环）→ `gb_cad_engine.py` → `visible_edges.py`；窄模板（`step_views.py`/`turned_step.py`/`bore_probe.py`）不匹配时返回 JSON 指引转通用路径。
-- **语义 Profile 与归一化**：8 大审图脚本（`audit_gb_drawing`、`sheet_scan`、`visible_edges`、`direct_diameter`、`hole_projection`、`leader_check`、`pattern_projection`、`release_gate`）支持 `--profile <gb_skill|solidworks|caxa|autocad_iso|auto>` 与 `--map <profile.json>`（[drawing_profile.py](scripts/drawing_profile.py)，默认 `gb_skill`）。`auto` 无关图层名推断，低置信度降级 `PARTIAL_AUTO_PROFILE` 并报 `unaudited_roles`。[sheet_normalize.py](scripts/sheet_normalize.py) 自动归一化 Paper Space(`67=1`)+`VIEWPORT`、嵌套 `INSERT` 与放大图框至 1∶1 mm。
-- **PDF 与剖视**：自绘交付 PDF 推荐 AutoCAD `DWG To PDF.pc3` 留 OCG 层；第三方扁平 PDF 自动切入 `pdf_mode: "stroke_style_fallback"` 并上报。全剖必查后方可见轮廓，移出断面只查截交轮廓。
+- **语义 Profile 与归一化**：8 大审图脚本（`audit_gb_drawing`、`sheet_scan`、`visible_edges`、`direct_diameter`、`hole_projection`、`leader_check`、`pattern_projection`、`release_gate`）支持 `--profile <gb_skill|solidworks|caxa|autocad_iso|auto>` 与 `--map <profile.json>`（[drawing_profile.py](scripts/drawing_profile.py)，默认 `gb_skill`）。`auto` 无关图层名推断，低置信度降级 `PARTIAL_AUTO_PROFILE` 并报 `unaudited_roles`。[sheet_normalize.py](scripts/sheet_normalize.py) 自动归一化 Paper Space(`67=1`)+`VIEWPORT`、嵌套 `INSERT` 与放大图框至 1∶1 mm。多布局用 `--layout-name` 选页，遇 `UNVERIFIED` 先处理覆盖缺口。
+- **PDF 与剖视**：自绘交付 PDF 推荐 AutoCAD `DWG To PDF.pc3` 留 OCG 层；第三方扁平 PDF 自动切入 `pdf_mode: "stroke_style_fallback"` 并上报。混合图层按路径判别并标记 `mixed_ocg`。全剖必查后方可见轮廓，移出断面只查截交轮廓。
 - **先定依据再绘制**：确定版本、mm（左下原点）、图幅、第一角、剖面与 100% 打印；图模冲突列两边数值不伪覆盖；同源驱动多视图，复杂特征用 [verify_3d_projection.py](scripts/verify_3d_projection.py) 预判并解析核薄壁/相切；仅空闲目录跑 [gb_cad_engine.py](scripts/gb_cad_engine.py)（保存会覆盖），离线检查不启 CAD，勿导未审阅构建脚本。
 
 ## 环境初始化与高频入口速查表

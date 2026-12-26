@@ -111,7 +111,7 @@ def spans(lines,a,b,tol):
     return False
 
 
-def check(path,expected,*,scale=1,profile=None):
+def check(path,expected,*,scale=1,profile=None, layout_name=None):
     path=Path(path)
     if (isinstance(scale,bool) or not isinstance(scale,(int,float))
             or not (scale>0 and math.isfinite(scale)) or not expected
@@ -120,10 +120,7 @@ def check(path,expected,*,scale=1,profile=None):
     targets=[_parse_target(item) for item in expected]
     if not targets:
         raise ValueError('supply expected [x,y,real diameter] or [x,y,real diameter,count] for all direct circular dimensions')
-    expand_all=profile not in (None,'gb_skill') and not (
-        isinstance(profile,dp.DrawingProfile) and profile.is_default_gb_skill
-    )
-    norm_dxf=sn.normalize_dxf(path,expand_all_inserts=expand_all)
+    norm_dxf = sn.prepare_dxf(path, layout_name=layout_name)
     tables,entities,defs=norm_dxf.tables,norm_dxf.entities,norm_dxf.blocks
     ltab=dp.parse_layer_table(tables)
     prof=dp.bind_profile(profile,tables,entities)
@@ -183,13 +180,16 @@ def check(path,expected,*,scale=1,profile=None):
 
 
 if __name__=='__main__':
-    cli=argparse.ArgumentParser(description=__doc__)
-    cli.add_argument('dxf',type=Path)
-    cli.add_argument('expected',help='JSON array of [paper X, paper Y, real diameter] or [paper X, paper Y, real diameter, count]')
-    cli.add_argument('--scale',type=float,default=1.)
-    dp.add_profile_args(cli)
-    a=cli.parse_args()
-    out=check(a.dxf,json.loads(a.expected),scale=a.scale,profile=dp.profile_from_args(a))
-    print(json.dumps(out,indent=2,ensure_ascii=False,allow_nan=False))
-    raise SystemExit(int(out['status']!='PASS_DIRECT'))
-
+    try:
+        cli=argparse.ArgumentParser(description=__doc__)
+        cli.add_argument('dxf',type=Path)
+        cli.add_argument('expected',help='JSON array of [paper X, paper Y, real diameter] or [paper X, paper Y, real diameter, count]')
+        cli.add_argument('--scale',type=float,default=1.)
+        dp.add_profile_args(cli)
+        a=cli.parse_args()
+        out=check(a.dxf,json.loads(a.expected),scale=a.scale,profile=dp.profile_from_args(a),layout_name=a.layout_name)
+        print(json.dumps(out,indent=2,ensure_ascii=False,allow_nan=False))
+        raise SystemExit(int(out['status']!='PASS_DIRECT'))
+    except sn.NormalizationError as exc:
+        print(json.dumps({"status": "UNVERIFIED", "reason": str(exc)}, ensure_ascii=False))
+        raise SystemExit(2)

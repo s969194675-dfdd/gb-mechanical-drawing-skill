@@ -216,6 +216,7 @@ class _PrintFacts(NamedTuple):
     tech_exclude_boxes: tuple[tuple[float, float, float, float], ...]
     pdf_occlusion_hits: tuple[tuple[str, float, float], ...]
     pdf_mode: str
+    unclassified_strokes: int
 
 
 def _sample_cubic_bezier(p0, p1, p2, p3, steps: int = 16):
@@ -579,7 +580,7 @@ def _audit_print(ents, expected_paper, issues, mode, pdf_doc, profile: dp.Drawin
                 issues.append(
                     f"Text overlap: '{t1}' overlaps '{t2}' at ({ox0:.1f},{oy0:.1f})-({ox1:.1f},{oy1:.1f})!"
                 )
-    pdf_mode = dp.pdf_inspect_mode(page)
+    _, pdf_mode, _, unclassified_strokes = dp.pdf_vectors(page, profile)
     return _PrintFacts(
         w_mm,
         h_mm,
@@ -597,6 +598,7 @@ def _audit_print(ents, expected_paper, issues, mode, pdf_doc, profile: dp.Drawin
         tuple(tech_exclude_boxes),
         tuple(pdf_occlusion_hits),
         pdf_mode,
+        unclassified_strokes,
     )
 
 
@@ -1242,6 +1244,7 @@ def _audit_entities(
         tech_exclude_boxes,
         pdf_occlusion_hits,
         pdf_mode,
+        unclassified_strokes,
     ) = page
     # 2. Layers & strict 2:1 lineweights
     layers = {}
@@ -1983,6 +1986,7 @@ def _audit_entities(
         "profile": profile.summary(),
         "profile_status": profile.profile_status,
         "pdf_mode": pdf_mode,
+        "unclassified_strokes": unclassified_strokes,
         "unaudited_roles": norm_sheet.unaudited_roles,
         "pdf_mm": [w_mm, h_mm],
         "gb_fs_style": gb_fs_info,
@@ -2024,6 +2028,8 @@ def audit_pair(
     pdf_document=None,
     profile=None,
     dxf_blocks=None,
+    layout_name=None,
+    normalized=None,
 ):
     dxf_path = Path(dxf_path)
     pdf_path = Path(pdf_path)
@@ -2038,14 +2044,14 @@ def audit_pair(
     expand_all = profile not in (None, "gb_skill") and not (
         isinstance(profile, dp.DrawingProfile) and profile.is_default_gb_skill
     )
-    norm_dxf = sn.normalize_parsed(
+    norm_dxf = normalized or sn.normalize_parsed(
         tables,
         ents,
         dxf_blocks,
         block_bases=bbases,
         expand_all_inserts=expand_all,
-        expected_paper=paper_hint,
-    )
+        expected_paper=paper_hint, layout_name=layout_name,
+    ).checked()
     if norm_dxf.normalized:
         tables, ents, dxf_blocks = norm_dxf.tables, norm_dxf.entities, norm_dxf.blocks
     prof = dp.bind_profile(profile, tables, ents)
@@ -2125,7 +2131,7 @@ def main():
             mode=args.mode,
             caxa_compat=args.caxa_compat,
             opaque_disks=masks.get(dxf.stem, []),
-            profile=prof,
+            profile=prof, layout_name=args.layout_name,
         )
         results.append(res)
         asm_tag = ""
@@ -2160,4 +2166,8 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except sn.NormalizationError as exc:
+        print(json.dumps({"status": "UNVERIFIED", "reason": str(exc)}, ensure_ascii=False))
+        raise SystemExit(2)

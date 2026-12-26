@@ -29,6 +29,7 @@ GROUPS = [
     "folded",
     "profile",
     "m2",
+    "reliability",
 ]
 
 

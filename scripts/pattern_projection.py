@@ -142,26 +142,29 @@ def review_pattern(entities: Any, p: Any, *, profile: Any = None, layer_table: d
     findings.extend(f"[{pid}] missing circle at ({_fmt(exp[ei][0])}, {_fmt(exp[ei][1])}) r={_fmt(exp[ei][2])}" for ei in rem_e if ei not in se)
     findings.extend(f"[{pid}] extra circle at ({_fmt(obs[oi][0])}, {_fmt(obs[oi][1])}) r={_fmt(obs[oi][2])}" for oi in rem_o if oi not in so)
     findings.sort()
-    return {"id": pid, "expected": len(exp), "matched": len(exact), "observed": len(obs), "findings": findings}
+    coverage = dp.probe_coverage(prof, findings, ent_list, ("contour",), layer_table)
+    return {**coverage, "id": pid, "expected": len(exp), "matched": len(exact), "observed": len(obs), "findings": findings}
 
 
 if __name__ == "__main__":
-    import argparse
-    import json
-    from pathlib import Path
-    from _common import read_json as _read_json
-    from drawing_io import parse_dxf
-
     import sheet_normalize as sn
+    try:
+        import argparse
+        import json
+        from pathlib import Path
+        from _common import read_json as _read_json
 
-    ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("dxf", type=Path)
-    ap.add_argument("pattern_json", type=Path)
-    dp.add_profile_args(ap)
-    args = ap.parse_args()
-    prof_arg = dp.profile_from_args(args)
-    norm_dxf = sn.normalize_dxf(args.dxf, expand_all_inserts=(prof_arg == "auto" or (isinstance(prof_arg, dp.DrawingProfile) and not prof_arg.is_default_gb_skill)))
-    prof = dp.bind_profile(prof_arg, norm_dxf.tables, norm_dxf.entities)
-    res = review_pattern(norm_dxf.entities, _read_json(args.pattern_json), profile=prof, layer_table=dp.parse_layer_table(norm_dxf.tables))
-    print(json.dumps(res, ensure_ascii=False, indent=2))
-    raise SystemExit(int(bool(res["findings"])))
+        ap = argparse.ArgumentParser(description=__doc__)
+        ap.add_argument("dxf", type=Path)
+        ap.add_argument("pattern_json", type=Path)
+        dp.add_profile_args(ap)
+        args = ap.parse_args()
+        prof_arg = dp.profile_from_args(args)
+        norm_dxf = sn.prepare_dxf(args.dxf, layout_name=args.layout_name)
+        prof = dp.bind_profile(prof_arg, norm_dxf.tables, norm_dxf.entities)
+        res = review_pattern(norm_dxf.entities, _read_json(args.pattern_json), profile=prof, layer_table=dp.parse_layer_table(norm_dxf.tables))
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        raise SystemExit(int(bool(res["findings"])))
+    except sn.NormalizationError as exc:
+        print(json.dumps({"status": "UNVERIFIED", "reason": str(exc)}, ensure_ascii=False))
+        raise SystemExit(2)

@@ -617,6 +617,7 @@ def resolve_profile(
 
 
 def add_profile_args(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--layout-name", help="DXF paper layout (group 410) for multi-layout inputs")
     parser.add_argument(
         "--profile",
         default="gb_skill",
@@ -1491,6 +1492,17 @@ _PDF_PT_TO_MM = 25.4 / 72.0
 _DASH_RE = re.compile(r"\[([^\]]*)\]\s*([+-]?\d+(?:\.\d+)?)?")
 
 
+def probe_coverage(profile, findings, entities, roles, layer_table=None):
+    """Specialized probes must carry uncertainty through their CLI exit codes."""
+    if profile.is_partial:
+        findings.append(f"PARTIAL_AUTO_PROFILE: confidence={profile.confidence:.2f}; supply --map")
+    usable = [e for e in entities if isinstance(e, dict) and isinstance(e.get("tags"), (list, tuple))
+              and all(isinstance(pair, (list, tuple)) and len(pair) == 2 for pair in e["tags"])]
+    missing = profile.unaudited_roles(usable, roles=roles, layer_table=layer_table)
+    return {"profile_status": profile.profile_status, "confidence": profile.confidence,
+            "unaudited_roles": missing}
+
+
 def pdf_has_ocg_layers(page) -> bool:
     """Return True if a PyMuPDF page carries OCG layer tags on its vector drawings."""
     for path in page.get_drawings():
@@ -1499,9 +1511,32 @@ def pdf_has_ocg_layers(page) -> bool:
     return False
 
 
+def _vector_mode(paths):
+    layers = {bool(p.get("layer")) for p in paths if p.get("type") in ("s", "fs")}
+    if len(layers) == 2:
+        return "mixed_ocg"
+    return "ocg_layers" if True in layers else "stroke_style_fallback"
+
+
 def pdf_inspect_mode(page) -> str:
-    """Return explicit PDF vector separation mode: ``'ocg_layers'`` or ``'stroke_style_fallback'``."""
-    return "ocg_layers" if pdf_has_ocg_layers(page) else "stroke_style_fallback"
+    return _vector_mode(page.get_drawings())
+
+
+def pdf_vectors(page, profile):
+    paths = page.get_drawings()
+    mode = _vector_mode(paths)
+    bands = None if mode == "ocg_layers" else pdf_stroke_width_bands(page, profile, paths=paths)
+    unmatched = 0
+    for p in paths:
+        if p.get("type") not in ("s", "fs"):
+            continue
+        if p.get("layer"):
+            matched = profile.roles_of(p["layer"])
+        else:
+            matched = any(pdf_path_matches_role(p, profile, role, has_ocg=False, stroke_bands=bands)
+                          for role in ("contour", "hidden", "thin"))
+        unmatched += int(not matched)
+    return paths, mode, bands, unmatched
 
 
 def pdf_parse_dash_array(dashes: str | None) -> tuple[list[float], float] | None:
@@ -1566,12 +1601,13 @@ def pdf_expand_dashed_segment(
 def pdf_stroke_width_bands(
     page,
     profile: DrawingProfile,
+    *, paths=None,
 ) -> dict[str, tuple[float, float]]:
     """Estimate ``contour`` and ``thin`` stroke-width bands (mm) for non-OCG fallback PDFs."""
     c_lo, c_hi = profile.pdf_contour_width_mm
     hist: Counter[float] = Counter()
-    for path in page.get_drawings():
-        if path.get("type") not in ("s", "fs"):
+    for path in (page.get_drawings() if paths is None else paths):
+        if path.get("layer") or path.get("type") not in ("s", "fs"):
             continue
         col = path.get("color")
         if not col or max(col) > 0.6 or (path.get("stroke_opacity") or 0.0) <= 0.0:
@@ -1613,11 +1649,11 @@ def pdf_path_matches_role(
 ) -> bool:
     """Check whether a PyMuPDF vector path belongs to a semantic role.
 
-    Uses exact OCG layer mapping when ``has_ocg=True``, and falls back explicitly to
-    stroke-width + dash-pattern separation (``stroke_style_fallback``) when ``has_ocg=False``.
+    Tagged paths use exact mapping. Untagged paths use
+    stroke width and dash patterns, even on a partially tagged page.
     """
     layer = path.get("layer") or ""
-    if has_ocg or layer:
+    if layer:
         return profile.layer_has_role(layer, role)
     if path.get("type") not in ("s", "fs"):
         return False

@@ -126,17 +126,17 @@ def merge_views(view_boxes):
     return sorted([[round(n,3) for n in b] for b in bounds if b[2]-b[0]>=4 and b[3]-b[1]>=4])
 
 
-def recognize(path, *, need_pdf=True, native=None, parsed_blocks=None, profile=None):
+def recognize(path, *, need_pdf=True, native=None, parsed_blocks=None, profile=None, layout_name=None):
     path=Path(path)
     if path.suffix.lower()!='.dxf':
         raise ValueError('expected a DXF file')
     parsed,definitions=with_blocks(path) if parsed_blocks is None else parsed_blocks
     tables,ents=parsed
-    bbases=sn.read_block_bases(path) if (parsed_blocks is None and path.is_file() and definitions) else {}
+    bbases=sn.read_block_bases(path) if (path.is_file() and definitions) else {}
     expand_all=profile not in (None,'gb_skill') and not (
         isinstance(profile,dp.DrawingProfile) and profile.is_default_gb_skill
     )
-    norm_dxf=sn.normalize_parsed(tables,ents,definitions,block_bases=bbases,expand_all_inserts=expand_all)
+    norm_dxf=sn.normalize_parsed(tables,ents,definitions,block_bases=bbases,expand_all_inserts=expand_all,layout_name=layout_name).checked()
     if norm_dxf.normalized:
         tables,ents,definitions=norm_dxf.tables,norm_dxf.entities,norm_dxf.blocks
         parsed=(tables,ents)
@@ -316,8 +316,8 @@ def recognize(path, *, need_pdf=True, native=None, parsed_blocks=None, profile=N
         meta['normalization']=norm_dxf.summary()
     return meta,objs,labels,set(table_text)
 
-def inspect_sheet(path, *, layout=False, native=None, parsed_blocks=None, profile=None):
-    meta,objects,labels,table_text=recognize(path,native=native,parsed_blocks=parsed_blocks,profile=profile)
+def inspect_sheet(path, *, layout=False, native=None, parsed_blocks=None, profile=None, layout_name=None):
+    meta,objects,labels,table_text=recognize(path,native=native,parsed_blocks=parsed_blocks,profile=profile,layout_name=layout_name)
     by_id={o['id']:o for o in objects}
     frame=box(*meta['frame'])
     zones=[o for o in objects if o['kind']=='zone']
@@ -411,7 +411,7 @@ img{width:100%;display:block;margin:10px 0}strong{color:#a23b1c}small{color:#496
         f.write(''.join(parts)+'</html>')
 
 
-def run(source, *, layout=False, html_path=None, native=None, profile=None):
+def run(source, *, layout=False, html_path=None, native=None, profile=None, layout_name=None):
     prof=profile if profile=='auto' else dp.resolve_profile(profile)
     prof_label='auto' if prof=='auto' else prof.name
     source=Path(source)
@@ -421,7 +421,7 @@ def run(source, *, layout=False, html_path=None, native=None, profile=None):
     results=[]
     for path in inputs:
         try:
-            r=inspect_sheet(path,layout=layout,native=native,profile=prof)
+            r=inspect_sheet(path,layout=layout,native=native,profile=prof,layout_name=layout_name)
         except (KeyError, ValueError, OSError, TypeError, RuntimeError, IndexError, ArithmeticError, ImportError, GEOSException) as exc:
             r=dict(status='UNVERIFIED',reason=str(exc))
         results.append((path,r))
@@ -448,7 +448,7 @@ if __name__=='__main__':
     try:
         prof=dp.profile_from_args(args)
         native=_read_json(args.native_receipt) if args.native_receipt else None
-        data=run(args.source,layout=args.layout,html_path=args.html,native=native,profile=prof)
+        data=run(args.source,layout=args.layout,html_path=args.html,native=native,profile=prof,layout_name=args.layout_name)
     except (OSError,ValueError) as exc:
         ap.error(str(exc))
     if args.summary:

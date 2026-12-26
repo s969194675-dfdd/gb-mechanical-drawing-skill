@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import sheet_normalize as sn
 import math
 import re
 from pathlib import Path
@@ -155,14 +156,10 @@ def _overlay_findings(
     return Image.alpha_composite(base, overlay).convert("RGB")
 
 
-def _extract_feature_levels(dxf_path: Path, w_mm: float, h_mm: float, *, profile=None):
+def _extract_feature_levels(dxf_path: Path, w_mm: float, h_mm: float, *, profile=None, layout_name=None):
     """Extract horizontal Y levels and vertical X levels from mapped contour & hidden roles."""
     from audit_gb_drawing import get_tag
-    import sheet_normalize as sn
-    expand_all = profile not in (None, "gb_skill") and not (
-        isinstance(profile, dp.DrawingProfile) and profile.is_default_gb_skill
-    )
-    norm_dxf = sn.normalize_dxf(dxf_path, expand_all_inserts=expand_all)
+    norm_dxf = sn.prepare_dxf(dxf_path, layout_name=layout_name)
     tables, ents = norm_dxf.tables, norm_dxf.entities
     ltab = dp.parse_layer_table(tables)
     prof = dp.bind_profile(profile, tables, ents)
@@ -218,7 +215,7 @@ def render_pdf(
     proj_guides: bool = False,
     findings: Path | dict | list | None = None,
     finding_pad_mm: float = 18.0,
-    profile=None,
+    profile=None, layout_name=None,
 ) -> dict[str, str]:
     pdf_path = Path(pdf_path)
     out_dir = Path(out_dir) if out_dir is not None else pdf_path.parent / "inspect_png"
@@ -243,7 +240,7 @@ def render_pdf(
     if proj_guides:
         dxf_path = pdf_path.with_suffix(".dxf")
         if dxf_path.is_file():
-            ys, xs = _extract_feature_levels(dxf_path, w_mm, h_mm, profile=profile)
+            ys, xs = _extract_feature_levels(dxf_path, w_mm, h_mm, profile=profile, layout_name=layout_name)
             gdpi = min(eff_dpi, 220)
             gpix = page.get_pixmap(dpi=gdpi, alpha=False)
             img = Image.frombytes("RGB", [gpix.width, gpix.height], gpix.samples)
@@ -360,11 +357,15 @@ def main():
             proj_guides=args.proj_guides,
             findings=args.findings,
             finding_pad_mm=args.finding_pad,
-            profile=prof,
+            profile=prof, layout_name=args.layout_name,
         )
         for k, v in outs.items():
             print(f"  [{k}] {v}")
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except sn.NormalizationError as exc:
+        print(json.dumps({"status": "UNVERIFIED", "reason": str(exc)}, ensure_ascii=False))
+        raise SystemExit(2)

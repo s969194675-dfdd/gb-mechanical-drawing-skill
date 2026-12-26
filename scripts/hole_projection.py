@@ -308,16 +308,20 @@ def check_holes(
 ) -> list[dict[str, Any]]:
     """Verify cylindrical through-hole end circles and profile hidden lines in DXF."""
     validated = validate_holes(holes)
+    entities = list(entities)
+    coverage_profile = dp.bind_profile(profile, None, entities)
     visible_circles, visible_lines, hidden_lines = _extract_geometry(
-        entities, profile=profile, layer_table=layer_table
+        entities, profile=coverage_profile, layer_table=layer_table
     )
 
+    warnings = []
+    coverage = dp.probe_coverage(coverage_profile, warnings, entities, ("contour", "hidden"), layer_table)
     results: list[dict[str, Any]] = []
 
     for hole in validated:
         hid = hole["id"]
         diameter = hole["diameter_mm"]
-        findings: list[str] = []
+        findings: list[str] = warnings.copy()
         handles: list[str] = []
         seen_handles: set[str] = set()
         segments: list[list[float]] = []
@@ -428,6 +432,7 @@ def check_holes(
                         )
 
         results.append({
+            **coverage,
             "id": hid,
             "status": "PASS" if not findings else "FAIL",
             "findings": findings,
@@ -487,11 +492,10 @@ def _print_issues(pdf_path, checks, holes, *, radial_eps=PLOT_EPS, profile=None)
                                      colorspace=fitz.csGRAY, clip=clip, alpha=False)
             return any(v < 160 for v in pix.samples)
 
-        has_ocg = dp.pdf_has_ocg_layers(page)
-        pdf_mode = "ocg_layers" if has_ocg else "stroke_style_fallback"
-        bands = None if has_ocg else dp.pdf_stroke_width_bands(page, prof)
+        paths, pdf_mode, bands, unclassified = dp.pdf_vectors(page, prof)
         lines, curves = [], []
-        for path in page.get_drawings():
+        for path in paths:
+            has_ocg = bool(path.get("layer"))
             is_vis = dp.pdf_path_matches_role(path, prof, "contour", has_ocg=has_ocg, stroke_bands=bands)
             is_hid = dp.pdf_path_matches_role(path, prof, "hidden", has_ocg=has_ocg, stroke_bands=bands)
             if (not (is_vis or is_hid) or path["type"] not in ("s", "fs")
@@ -568,6 +572,7 @@ def _print_issues(pdf_path, checks, holes, *, radial_eps=PLOT_EPS, profile=None)
                 if issue:
                     check["findings"].append(f"PDF {issue} at {seg}")
             check["pdf_mode"] = pdf_mode
+            check["unclassified_strokes"] = unclassified
             check["status"] = "FAIL" if check["findings"] else "PASS"
         return pdf_mode
 
@@ -576,7 +581,7 @@ def review_holes(parsed, pdf, holes, *, profile=None):
     tables, entities = parsed
     prof = dp.bind_profile(profile, tables, entities)
     ltab = dp.parse_layer_table(tables)
-    if not prof.entity_role_rules:
+    if not prof.entity_role_rules and not prof.is_partial:
         hid_styles = {"HIDDEN", "HIDDEN2"} if prof.is_default_gb_skill else set(_CAD_HIDDEN_LINETYPES)
         for role, styles in (("contour", {"CONTINUOUS"}), ("hidden", hid_styles)):
             entries = [e["tags"] for e in tables["LAYER"] if prof.layer_has_role(get_tag(e["tags"], 2, ""), role)]
@@ -613,19 +618,24 @@ def review_printed_circles(pdf, patterns, *, profile=None):
 
 
 if __name__ == "__main__":
-    import argparse
-    import json
-    from pathlib import Path
-    from _common import read_json as _read_json
-    from drawing_io import parse_dxf
+    import sheet_normalize as sn
+    try:
+        import argparse
+        import json
+        from pathlib import Path
+        from _common import read_json as _read_json
 
-    ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("dxf", type=Path)
-    ap.add_argument("holes_json", type=Path)
-    dp.add_profile_args(ap)
-    args = ap.parse_args()
-    prof = dp.profile_from_args(args)
-    parsed = parse_dxf(args.dxf)
-    res = review_holes(parsed, args.dxf.with_suffix(".pdf"), _read_json(args.holes_json), profile=prof)
-    print(json.dumps(res, ensure_ascii=False, indent=2))
-    raise SystemExit(int(any(r["status"] != "PASS" for r in res)))
+        ap = argparse.ArgumentParser(description=__doc__)
+        ap.add_argument("dxf", type=Path)
+        ap.add_argument("holes_json", type=Path)
+        dp.add_profile_args(ap)
+        args = ap.parse_args()
+        prof = dp.profile_from_args(args)
+        norm_dxf = sn.prepare_dxf(args.dxf, layout_name=args.layout_name)
+        parsed = norm_dxf.tables, norm_dxf.entities
+        res = review_holes(parsed, args.dxf.with_suffix(".pdf"), _read_json(args.holes_json), profile=prof)
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        raise SystemExit(int(any(r["status"] != "PASS" for r in res)))
+    except sn.NormalizationError as exc:
+        print(json.dumps({"status": "UNVERIFIED", "reason": str(exc)}, ensure_ascii=False))
+        raise SystemExit(2)

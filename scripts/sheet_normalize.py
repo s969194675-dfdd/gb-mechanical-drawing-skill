@@ -4,7 +4,7 @@ Handles three real-world CAD structures transparently without modifying core geo
   1. Nested ``INSERT`` block recursive affine expansion (translate, rotate, mirror, scale, array)
      with DXF layer-0 / BYBLOCK attribute inheritance and cycle/depth guards.
   2. Paper Space (``67=1``) + ``VIEWPORT`` composition with Model Space (``67=0``) views,
-     including viewport scaling, twist rotation, and Liang-Barsky / bbox viewport clipping.
+     including viewport scaling, twist rotation, and analytic line/arc clipping.
   3. Enlarged or shifted Model Space drawing frames (e.g. 1:1 part inside a k-times enlarged
      ISO frame, common in CAXA / AutoCAD drafting), disambiguating 1:1 A1 vs 2x A3 via
      inner-margin ratios, title-block dimensions, and median text height.
@@ -41,7 +41,7 @@ def _sfloat(raw: Any, default: float | None = None) -> float | None:
         return default
     try:
         v = float(str(raw).strip())
-    except (ValueError, TypeError):
+    except (ValueError, TypeError, OverflowError):
         return default
     return v if math.isfinite(v) else default
 
@@ -51,7 +51,7 @@ def _sint(raw: Any, default: int | None = None) -> int | None:
         return default
     try:
         return int(float(str(raw).strip()))
-    except (ValueError, TypeError):
+    except (ValueError, TypeError, OverflowError):
         return default
 
 
@@ -466,6 +466,17 @@ def transform_entity(
 # Stage A: Nested INSERT Recursive Expansion
 # ---------------------------------------------------------------------------
 
+class NormalizationError(ValueError):
+    """Incomplete geometry must not reach a pass decision."""
+
+
+def _count_entity(stats):
+    if stats is not None:
+        stats["emitted"] = stats.get("emitted", 0) + 1
+        if stats["emitted"] > _MAX_EXPANDED_ENTITIES:
+            raise NormalizationError(f"ENTITY_LIMIT: more than {_MAX_EXPANDED_ENTITIES} expanded entities")
+
+
 def _expand_entity_list(
     entities: list[dict[str, Any]],
     blocks_src: dict[str, list[dict[str, Any]]],
@@ -485,15 +496,24 @@ def _expand_entity_list(
 ) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
     for idx, ent in enumerate(entities):
-        if len(out) >= _MAX_EXPANDED_ENTITIES:
-            break
         tags = ent.get("tags", ())
         if _flag(tags, 60):
             continue
         kind = ent.get("kind", "")
+        if stats is not None:
+            # Limit traversal as well as emitted geometry across the entire tree.
+            stats["visited"] = stats.get("visited", 0) + 1
+            if stats["visited"] > 2 * _MAX_EXPANDED_ENTITIES:
+                raise NormalizationError("ENTITY_LIMIT: block traversal budget exhausted")
         if kind == "INSERT":
             bname = str(get_tag(tags, 2, "") or "")
             should_expand = expand_predicate(ent, blocks_src) if callable(expand_predicate) else True
+            if should_expand and bname not in blocks_src:
+                raise NormalizationError(f"UNRESOLVED_INSERT: {bname}")
+            if should_expand and bname in blocks_src and depth >= _MAX_INSERT_DEPTH:
+                raise NormalizationError(f"DEPTH_LIMIT: {bname} exceeds {_MAX_INSERT_DEPTH}")
+            if should_expand and bname in active_blocks and stats is not None:
+                stats["cycles"] = stats.get("cycles", 0) + 1
             if (
                 should_expand
                 and bname
@@ -506,14 +526,18 @@ def _expand_entity_list(
                 sx = _sfloat(get_tag(tags, 41), 1.0)
                 sy = _sfloat(get_tag(tags, 42), 1.0)
                 if sx is None or sy is None or abs(sx) < 1e-12 or abs(sy) < 1e-12:
-                    continue
+                    raise NormalizationError(f"INVALID_SCALE: {bname}")
                 rot = _sfloat(get_tag(tags, 50), 0.0) or 0.0
-                cols = max(1, _sint(get_tag(tags, 70, "1"), 1) or 1)
-                rows = max(1, _sint(get_tag(tags, 71, "1"), 1) or 1)
+                cols = _sint(get_tag(tags, 70, "1"))
+                rows = _sint(get_tag(tags, 71, "1"))
+                if not cols or not rows or cols < 0 or rows < 0:
+                    raise NormalizationError(f"INVALID_ARRAY: {bname}")
                 col_sp = _sfloat(get_tag(tags, 44), 0.0) or 0.0
                 row_sp = _sfloat(get_tag(tags, 45), 0.0) or 0.0
                 if cols * rows > _MAX_ARRAY_CELLS:
-                    cols = rows = 1
+                    raise NormalizationError(
+                        f"ARRAY_LIMIT: {bname} skipped {cols * rows} cells ({cols}x{rows}, limit {_MAX_ARRAY_CELLS})"
+                    )
                 bx, by = block_bases.get(bname, (0.0, 0.0))
 
                 ins_ly = str(get_tag(tags, 8, "0") or "0")
@@ -558,6 +582,7 @@ def _expand_entity_list(
                         )
                         out.extend(sub)
                 continue
+            _count_entity(stats)
             # Preserve unexpanded INSERT (transformed if parent_mat != identity)
             if not _is_identity(parent_mat):
                 dx = _sfloat(get_tag(tags, 10), 0.0) or 0.0
@@ -589,22 +614,30 @@ def _expand_entity_list(
             handle_prefix=handle_prefix,
             clear_paperspace=clear_paperspace,
         )
-        if te is not None:
-            out.append(te)
+        if te is None:
+            raise NormalizationError(f"INVALID_TRANSFORM: {kind}")
+        _count_entity(stats)
+        out.append(te)
     return out
+
+
+def _needs_expansion(ent, blocks, bases):
+    name = get_tag(ent["tags"], 2, "")
+    return ((bases or {}).get(name, (0., 0.)) != (0., 0.)
+            or _insert_is_nested_or_transformed(ent, blocks))
 
 
 def _insert_is_nested_or_transformed(ent: dict[str, Any], blocks: dict[str, list[dict[str, Any]]]) -> bool:
     t = ent.get("tags", ())
     bname = str(get_tag(t, 2, "") or "")
     if not bname or bname not in blocks:
-        return False
+        return True
     rot = _sfloat(get_tag(t, 50), 0.0) or 0.0
     sx = _sfloat(get_tag(t, 41), 1.0)
     sy = _sfloat(get_tag(t, 42), 1.0)
-    cols = _sint(get_tag(t, 70, "1"), 1) or 1
-    rows = _sint(get_tag(t, 71, "1"), 1) or 1
-    if abs(rot) > 1e-6 or (sx is not None and sx < 0) or (sy is not None and sy < 0) or cols > 1 or rows > 1:
+    cols = _sint(get_tag(t, 70, "1"))
+    rows = _sint(get_tag(t, 71, "1"))
+    if abs(rot) > 1e-6 or sx is None or sy is None or sx <= 0 or sy <= 0 or cols != 1 or rows != 1:
         return True
     # Check if block itself contains a nested INSERT
     return any(p.get("kind") == "INSERT" for p in blocks.get(bname, ()))
@@ -665,6 +698,10 @@ def _entity_bbox(ent: dict[str, Any]) -> tuple[float, float, float, float] | Non
             return None
         return (cx - r, cy - r, cx + r, cy + r)
     if kind in ("MTEXT", "TEXT"):
+        from drawing_profile import text_envelope
+        envelope = text_envelope(t, kind=kind)
+        if envelope is not None and not envelope.is_empty:
+            return envelope.bounds
         x, y = _sfloat(get_tag(t, 10)), _sfloat(get_tag(t, 20))
         if None in (x, y):
             return None
@@ -690,6 +727,96 @@ def _entity_bbox(ent: dict[str, Any]) -> tuple[float, float, float, float] | Non
     return None
 
 
+def _visible_angles(cx, cy, r, start, sweep, clip):
+    """Split the CCW interval at rectangle crossings, retaining analytic arcs."""
+    left, bottom, right, top = clip
+    cuts = {0., sweep}
+    for offset, phase in ((left-cx, 0.), (right-cx, 0.), (bottom-cy, 90.), (top-cy, 90.)):
+        if abs(offset) <= r:
+            alpha = math.degrees(math.acos(offset/r))
+            for angle in (phase-alpha, phase+alpha):
+                d = (angle-start) % 360
+                if 1e-9 < d < sweep-1e-9:
+                    cuts.add(d)
+    spans = []
+    ordered = sorted(cuts)
+    for a, b in zip(ordered, ordered[1:]):
+        mid = math.radians(start + (a+b)/2)
+        if left <= cx+r*math.cos(mid) <= right and bottom <= cy+r*math.sin(mid) <= top:
+            if spans and spans[-1][1] == a:
+                spans[-1] = (spans[-1][0], b)
+            else:
+                spans.append((a, b))
+    if sweep == 360 and len(spans) > 1 and spans[0][0] == 0 and spans[-1][1] == 360:
+        spans = [(spans[-1][0], 360+spans[0][1]), *spans[1:-1]]
+    return [(start+a, start+b) for a, b in spans if b-a > 1e-9]
+
+
+def _viewport_pieces(ent, clip):
+    tags, kind = ent["tags"], ent["kind"]
+    bb = _entity_bbox(ent)
+    if bb is None:
+        raise NormalizationError(f"UNSUPPORTED_VIEWPORT_ENTITY: {kind}")
+    if kind == "LWPOLYLINE" and any(k == 42 and float(v) for k, v in tags):
+        raise NormalizationError("UNSUPPORTED_VIEWPORT_ENTITY: polyline bulge")
+    if bb[2] < clip[0] or bb[0] > clip[2] or bb[3] < clip[1] or bb[1] > clip[3]:
+        return
+    if bb[0] >= clip[0] and bb[1] >= clip[1] and bb[2] <= clip[2] and bb[3] <= clip[3]:
+        yield ent
+        return
+    handle = get_tag(tags, 5, "")
+    if kind in ("ARC", "CIRCLE"):
+        cx, cy, r = (float(get_tag(tags, k)) for k in (10, 20, 40))
+        start = float(get_tag(tags, 50, 0))
+        sweep = 360. if kind == "CIRCLE" else (float(get_tag(tags, 51))-start) % 360
+        if not r > 0 or not sweep:
+            raise NormalizationError("INVALID_VIEWPORT_ARC")
+        for i, (a, b) in enumerate(_visible_angles(cx, cy, r, start, sweep, clip)):
+            if b-a >= 360-1e-9:
+                yield ent
+                continue
+            data = list(tags)
+            if kind == "CIRCLE" and (100, "AcDbCircle") in tags:
+                data.append((100, "AcDbArc"))
+            updates = {5: f"{handle}#{i}", 50: _fmt(a % 360), 51: _fmt(b % 360)}
+            yield {"kind": "ARC", "tags": _replace_or_add(data, updates)}
+        return
+    if kind == "LINE":
+        points = [(float(get_tag(tags, k)), float(get_tag(tags, k+10))) for k in (10, 11)]
+    elif kind == "LWPOLYLINE":
+        points = list(zip(*[[float(v) for k, v in tags if k == code] for code in (10, 20)]))
+        if int(get_tag(tags, 70, 0)) & 1:
+            points.append(points[0])
+        tags = [(k, v) for k, v in tags if k not in (10, 20, 40, 41, 42, 43, 70, 90, 91, 100)]
+    else:
+        raise NormalizationError(f"UNSUPPORTED_VIEWPORT_CLIP: {kind}")
+    for i, (p, q) in enumerate(zip(points, points[1:])):
+        line = _clip_line_to_box(*p, *q, clip)
+        if line is not None and math.dist(line[:2], line[2:]) > 1e-9:
+            updates = dict(zip((10, 20, 11, 21), map(_fmt, line)))
+            if kind == "LWPOLYLINE":
+                updates[5] = f"{handle}#{i}"
+            yield {"kind": "LINE", "tags": _replace_or_add(tags, updates)}
+
+
+def _select_layout(entities, requested):
+    def layout(e):
+        tags = e["tags"]
+        return str(get_tag(tags, 410, "")).strip().casefold() if _flag(tags, 67) else None
+
+    keys = {layout(e) for e in entities if not _flag(e["tags"], 60)} - {None}
+    if requested is not None:
+        key = requested.strip().casefold()
+        if not key or key not in keys:
+            raise NormalizationError(f"UNKNOWN_LAYOUT: {requested}")
+        if "" in keys:
+            raise NormalizationError("AMBIGUOUS_LAYOUT: paper entities without group 410")
+        return [e for e in entities if layout(e) in (None, key)], key
+    if len(keys) > 1:
+        raise NormalizationError(f"AMBIGUOUS_LAYOUT: specify --layout-name from {sorted(keys)}")
+    return entities, next(iter(keys), None)
+
+
 def _parse_viewports(ps_entities: list[dict[str, Any]]) -> list[dict[str, Any]]:
     vps: list[dict[str, Any]] = []
     for e in ps_entities:
@@ -704,17 +831,23 @@ def _parse_viewports(ps_entities: list[dict[str, Any]]) -> list[dict[str, Any]]:
         status = _sint(get_tag(t, 68, "1"), 1)
         if status is not None and status <= 0:
             continue
+        flags = _sint(get_tag(t, 90), 0) or 0
+        direction = tuple(_sfloat(get_tag(t, c), d) for c, d in ((16, 0.), (26, 0.), (36, 1.)))
+        if (get_tag(t, 340) or get_tag(t, 331) or flags & (1 | 65536)
+                or direction != (0., 0., 1.)):
+            raise NormalizationError(f"UNSUPPORTED_VIEWPORT: {vp_id} clipping, perspective, direction or frozen layers")
         pcx, pcy = _sfloat(get_tag(t, 10)), _sfloat(get_tag(t, 20))
         pw, ph = _sfloat(get_tag(t, 40)), _sfloat(get_tag(t, 41))
         mh = _sfloat(get_tag(t, 45))
         if None in (pcx, pcy, pw, ph, mh) or pw <= 0 or ph <= 0 or mh <= 0:
-            continue
+            raise NormalizationError(f"INVALID_VIEWPORT: {vp_id}")
         tx = _sfloat(get_tag(t, 17), 0.0) or 0.0
         ty = _sfloat(get_tag(t, 27), 0.0) or 0.0
         cx_dcs = _sfloat(get_tag(t, 12), 0.0) or 0.0
         cy_dcs = _sfloat(get_tag(t, 22), 0.0) or 0.0
-        mcx, mcy = tx + cx_dcs, ty + cy_dcs
         twist = _sfloat(get_tag(t, 51), 0.0) or 0.0
+        dcx, dcy = mat_apply(mat_rotate(-twist), cx_dcs, cy_dcs)
+        mcx, mcy = tx + dcx, ty + dcy
         k = ph / mh
         m_vp = mat_mul(
             mat_translate(pcx, pcy),
@@ -918,10 +1051,19 @@ class NormalizedDXF:
     max_insert_depth: int
     entity_count_in: int
     entity_count_out: int
+    layout_name: str | None = None
+    cycles: int = 0
+
+    def checked(self):
+        if self.cycles:
+            raise NormalizationError(f"CYCLIC_INSERT: {self.cycles} recursive block references")
+        return self
 
     def summary(self) -> dict[str, Any]:
         return {
             "normalized": self.normalized,
+            "layout_name": self.layout_name,
+            "cycles": self.cycles,
             "space_mode": self.space_mode,
             "frame_scale": self.frame_scale,
             "coord_offset": list(self.coord_offset),
@@ -942,6 +1084,7 @@ def needs_normalization(
     blocks: dict[str, list[dict[str, Any]]] | None = None,
     *,
     expand_all_inserts: bool = False,
+    block_bases=None,
     expected_paper: str | None = None,
 ) -> dict[str, bool]:
     bmap = blocks or {}
@@ -951,10 +1094,10 @@ def needs_normalization(
     has_ps_vp = bool(vps)
     has_ps_only = bool(ps_ents) and not ms_ents and not vps
     if expand_all_inserts:
-        has_ins = any(e.get("kind") == "INSERT" and str(get_tag(e.get("tags", ()), 2, "")) in bmap for e in entities if not _flag(e.get("tags", ()), 60))
+        has_ins = any(e.get("kind") == "INSERT" for e in entities if not _flag(e.get("tags", ()), 60))
     else:
         has_ins = any(
-            e.get("kind") == "INSERT" and _insert_is_nested_or_transformed(e, bmap)
+            e.get("kind") == "INSERT" and _needs_expansion(e, bmap, block_bases)
             for e in entities if not _flag(e.get("tags", ()), 60)
         )
     has_scaled = False if (has_ps_vp or has_ps_only) else (_detect_scaled_or_shifted_frame(ms_ents, expected_paper=expected_paper) is not None)
@@ -974,6 +1117,7 @@ def normalize_parsed(
     block_bases: dict[str, tuple[float, float]] | None = None,
     expand_inserts: bool = True,
     expand_all_inserts: bool = False,
+    layout_name: str | None = None,
     normalize_paperspace: bool = True,
     normalize_scaled_frame: bool = True,
     force: bool = False,
@@ -984,13 +1128,17 @@ def normalize_parsed(
     bbases = block_bases or {}
     ent_in = len(entities)
 
+    selected = None
+    if normalize_paperspace:
+        entities, selected = _select_layout(entities, layout_name)
     flags = needs_normalization(
         entities,
         bsrc,
         expand_all_inserts=expand_all_inserts or force,
+        block_bases=bbases,
         expected_paper=expected_paper,
     )
-    do_ps = normalize_paperspace and (flags["has_paperspace_vp"] or flags["has_paperspace_only"])
+    do_ps = normalize_paperspace and (flags["has_paperspace_vp"] or flags["has_paperspace_only"] or layout_name is not None)
     do_ins = expand_inserts and (flags["has_expandable_insert"] or force)
     do_scale = normalize_scaled_frame and (not do_ps) and flags["has_scaled_or_shifted_frame"]
 
@@ -1013,7 +1161,10 @@ def normalize_parsed(
 
     bdst: dict[str, list[dict[str, Any]]] = dict(bsrc)
     ins_stats: dict[str, int] = {"inserts_expanded": 0, "max_insert_depth": 0}
-    pred = None if (expand_all_inserts or force or do_ps) else _insert_is_nested_or_transformed
+    pred = None
+    if not (expand_all_inserts or force or do_ps or do_scale):
+        def pred(entity, blocks):
+            return _needs_expansion(entity, blocks, bbases)
 
     if do_ps:
         ps_raw = [e for e in entities if not _flag(e.get("tags", ()), 60) and _flag(e.get("tags", ()), 67)]
@@ -1047,7 +1198,6 @@ def normalize_parsed(
             for vp in vps:
                 m_vp = vp["matrix"]
                 clip = vp["clip"]
-                c_exp = (clip[0] - 0.5, clip[1] - 0.5, clip[2] + 0.5, clip[3] + 0.5)
                 vp_cnt = 0
                 for me in ms_exp:
                     te = transform_entity(
@@ -1059,30 +1209,12 @@ def normalize_parsed(
                         clear_paperspace=True,
                     )
                     if te is None:
-                        continue
-                    if te["kind"] == "LINE":
-                        t = te["tags"]
-                        x0, y0 = _sfloat(get_tag(t, 10)), _sfloat(get_tag(t, 20))
-                        x1, y1 = _sfloat(get_tag(t, 11)), _sfloat(get_tag(t, 21))
-                        if None in (x0, y0, x1, y1):
-                            continue
-                        clipped = _clip_line_to_box(x0, y0, x1, y1, clip)
-                        if clipped is None:
-                            continue
-                        te = {
-                            "kind": "LINE",
-                            "tags": _replace_or_add(
-                                list(t),
-                                {10: _fmt(clipped[0]), 20: _fmt(clipped[1]), 11: _fmt(clipped[2]), 21: _fmt(clipped[3])},
-                            ),
-                        }
-                    else:
-                        bb = _entity_bbox(te)
-                        if bb is not None:
-                            if bb[2] < c_exp[0] or bb[0] > c_exp[2] or bb[3] < c_exp[1] or bb[1] > c_exp[3]:
-                                continue
-                    out_ents.append(te)
-                    vp_cnt += 1
+                        raise NormalizationError(f"INVALID_TRANSFORM: {me['kind']}")
+                    for piece in _viewport_pieces(te, clip):
+                        if len(out_ents) >= _MAX_EXPANDED_ENTITIES:
+                            raise NormalizationError("ENTITY_LIMIT: viewport output budget exhausted")
+                        out_ents.append(piece)
+                        vp_cnt += 1
                 rec = dict(vp)
                 rec["entity_count"] = vp_cnt
                 vp_records.append(rec)
@@ -1116,9 +1248,11 @@ def normalize_parsed(
             detected_paper=det_paper,
             viewports=tuple(vp_records),
             inserts_expanded=ins_stats["inserts_expanded"],
+            cycles=ins_stats.get("cycles", 0),
             max_insert_depth=ins_stats["max_insert_depth"],
             entity_count_in=ent_in,
             entity_count_out=len(out_ents),
+            layout_name=selected,
         )
 
     # Model Space path: expand INSERTs first, then normalize enlarged/shifted frame if detected
@@ -1157,6 +1291,7 @@ def normalize_parsed(
             detected_paper=frame_info["paper"],
             viewports=(),
             inserts_expanded=ins_stats["inserts_expanded"],
+            cycles=ins_stats.get("cycles", 0),
             max_insert_depth=ins_stats["max_insert_depth"],
             entity_count_in=ent_in,
             entity_count_out=len(norm_ents),
@@ -1173,6 +1308,7 @@ def normalize_parsed(
         detected_paper=None,
         viewports=(),
         inserts_expanded=ins_stats["inserts_expanded"],
+        cycles=ins_stats.get("cycles", 0),
         max_insert_depth=ins_stats["max_insert_depth"],
         entity_count_in=ent_in,
         entity_count_out=len(expanded),
@@ -1185,6 +1321,7 @@ def normalize_dxf(
     parsed_blocks=None,
     expand_inserts: bool = True,
     expand_all_inserts: bool = False,
+    layout_name: str | None = None,
     normalize_paperspace: bool = True,
     normalize_scaled_frame: bool = True,
     force: bool = False,
@@ -1201,6 +1338,7 @@ def normalize_dxf(
         block_bases=bbases,
         expand_inserts=expand_inserts,
         expand_all_inserts=expand_all_inserts,
+        layout_name=layout_name,
         normalize_paperspace=normalize_paperspace,
         normalize_scaled_frame=normalize_scaled_frame,
         force=force,
@@ -1208,9 +1346,15 @@ def normalize_dxf(
     )
 
 
+def prepare_dxf(path, *, layout_name=None):
+    """Shared, fully expanded geometry for the standalone probes."""
+    return normalize_dxf(path, expand_all_inserts=True, layout_name=layout_name).checked()
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("dxf", type=Path, help="Input DXF file to inspect/normalize")
+    ap.add_argument("--layout-name")
     ap.add_argument("--expected-paper", choices=sorted(_ISO_PAPERS), default=None, help="Optional paper size hint")
     ap.add_argument("--expand-all-inserts", action="store_true", help="Expand all INSERT blocks including unrotated unit blocks")
     ap.add_argument("--out", type=Path, default=None, help="Optional JSON summary output path")
@@ -1219,8 +1363,8 @@ def main(argv: list[str] | None = None) -> int:
         res = normalize_dxf(
             args.dxf,
             expand_all_inserts=args.expand_all_inserts,
-            expected_paper=args.expected_paper,
-        )
+            expected_paper=args.expected_paper, layout_name=args.layout_name,
+        ).checked()
     except (OSError, ValueError, RuntimeError) as exc:
         print(json.dumps({"status": "ERROR", "file": args.dxf.name, "reason": str(exc)}, ensure_ascii=False, indent=2))
         return 1

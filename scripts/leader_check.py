@@ -215,7 +215,7 @@ def _shape_ok(solids, marker, tip, shelf):
     return True
 
 
-def review_leaders(entities: Any, cfg: Any, *, profile: Any = None) -> dict[str, Any]:
+def review_leaders(entities: Any, cfg: Any, *, profile: Any = None, layer_table=None) -> dict[str, Any]:
     """Review DXF leader callouts and BOM rows against cfg."""
     ent_list = list(entities) if (entities is not None and not isinstance(entities, (str, bytes, dict)) and hasattr(entities, "__iter__")) else []
     prof = dp.bind_profile(profile, None, ent_list)
@@ -236,7 +236,7 @@ def review_leaders(entities: Any, cfg: Any, *, profile: Any = None) -> dict[str,
             continue
         layer = ent["layer"]
         kind = ent["kind"]
-        if prof.entity_has_role(raw, "balloon"):
+        if prof.entity_has_role(raw, "balloon", layer_table=layer_table):
             leader_entities[idx] = ent
             if kind == "MTEXT" and ent["p0"] is not None and ent["text"] is not None:
                 leader_mtexts.append(ent)
@@ -247,7 +247,7 @@ def review_leaders(entities: Any, cfg: Any, *, profile: Any = None) -> dict[str,
             elif kind == "SOLID" and ent["p0"] is not None:
                 leader_solids.append(ent)
         elif (
-            prof.entity_has_role(raw, "text_notes")
+            prof.entity_has_role(raw, "text_notes", layer_table=layer_table)
             and kind in ("MTEXT", "TEXT")
             and ent["p0"] is not None
             and ent["text"] is not None
@@ -406,6 +406,7 @@ def review_leaders(entities: Any, cfg: Any, *, profile: Any = None) -> dict[str,
     findings.extend(sorted(extra_descs))
 
     return {
+        **dp.probe_coverage(prof, findings, ent_list, ("balloon", "text_notes"), layer_table),
         "expected": len(rows),
         "matched": matched,
         "findings": findings,
@@ -413,22 +414,25 @@ def review_leaders(entities: Any, cfg: Any, *, profile: Any = None) -> dict[str,
 
 
 if __name__ == "__main__":
-    import argparse
-    import json
-    from pathlib import Path
-    from _common import read_json as _read_json
-    from drawing_io import parse_dxf
-
     import sheet_normalize as sn
+    try:
+        import argparse
+        import json
+        from pathlib import Path
+        from _common import read_json as _read_json
 
-    ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("dxf", type=Path)
-    ap.add_argument("cfg_json", type=Path)
-    dp.add_profile_args(ap)
-    args = ap.parse_args()
-    prof_arg = dp.profile_from_args(args)
-    norm_dxf = sn.normalize_dxf(args.dxf, expand_all_inserts=(prof_arg == "auto" or (isinstance(prof_arg, dp.DrawingProfile) and not prof_arg.is_default_gb_skill)))
-    prof = dp.bind_profile(prof_arg, norm_dxf.tables, norm_dxf.entities)
-    res = review_leaders(norm_dxf.entities, _read_json(args.cfg_json), profile=prof)
-    print(json.dumps(res, ensure_ascii=False, indent=2))
-    raise SystemExit(int(bool(res["findings"])))
+        ap = argparse.ArgumentParser(description=__doc__)
+        ap.add_argument("dxf", type=Path)
+        ap.add_argument("cfg_json", type=Path)
+        dp.add_profile_args(ap)
+        args = ap.parse_args()
+        prof_arg = dp.profile_from_args(args)
+        norm_dxf = sn.prepare_dxf(args.dxf, layout_name=args.layout_name)
+        prof = dp.bind_profile(prof_arg, norm_dxf.tables, norm_dxf.entities)
+        res = review_leaders(norm_dxf.entities, _read_json(args.cfg_json), profile=prof,
+                             layer_table=dp.parse_layer_table(norm_dxf.tables))
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        raise SystemExit(int(bool(res["findings"])))
+    except sn.NormalizationError as exc:
+        print(json.dumps({"status": "UNVERIFIED", "reason": str(exc)}, ensure_ascii=False))
+        raise SystemExit(2)

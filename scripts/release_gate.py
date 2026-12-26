@@ -119,17 +119,17 @@ def pdf_outline_evidence(pdf_path, paper, *, pdf_document=None, profile=None):
             return dict(evidence, status="FAIL", reason="NOT_SINGLE_PAGE")
         page = doc[0]
         ctr = collections.Counter()
-        has_ocg = dp.pdf_has_ocg_layers(page)
-        pdf_mode = "ocg_layers" if has_ocg else "stroke_style_fallback"
-        bands = None if has_ocg else dp.pdf_stroke_width_bands(page, prof)
+        paths, pdf_mode, bands, unclassified = dp.pdf_vectors(page, prof)
         tb_w = float(prof.titleblock.get("width_mm", 180.0))
         small = paper in ("A4", "A4V")
         tb_h = float(prof.titleblock.get("a4_height_mm", 32.0) if small else prof.titleblock.get("height_mm", 56.0))
         tb_x0_mm, tb_y1_mm = w - other - tb_w - 1.0, other + tb_h + 1.0
-        border_pad = 1.5 if not has_ocg else 0.0
+        evidence["unclassified_strokes"] = unclassified
         evidence["pdf_mode"] = pdf_mode
         candidates = []
-        for p in page.get_drawings():
+        for p in paths:
+            has_ocg = bool(p.get("layer"))
+            border_pad = 0.0 if has_ocg else 1.5
             ctr["all_paths"] += 1
             if p.get("type") not in ("s", "fs") or not dp.pdf_path_matches_role(p, prof, "contour", has_ocg=has_ocg, stroke_bands=bands):
                 continue
@@ -436,7 +436,7 @@ def check_spec(spec):
     return spec["sheets"]
 
 
-def check_sheet(dxf, pdf, row, caxa=False, *, section=None, profile=None):
+def check_sheet(dxf, pdf, row, caxa=False, *, section=None, profile=None, layout_name=None):
     findings = []
     number = row["drawing_no"].upper()
     parsed = audit.parse_dxf(dxf)
@@ -450,14 +450,16 @@ def check_sheet(dxf, pdf, row, caxa=False, *, section=None, profile=None):
     expand_all = profile not in (None, "gb_skill") and not (
         isinstance(profile, dp.DrawingProfile) and profile.is_default_gb_skill
     )
+    original_entities = parsed[1]
+    expand_all = expand_all or any(k in row for k in ("through_holes", "patterns"))
     norm_dxf = sn.normalize_parsed(
         parsed[0],
         parsed[1],
         dxf_blocks,
         block_bases=bbases,
         expand_all_inserts=expand_all,
-        expected_paper=row["paper"],
-    )
+        expected_paper=row["paper"], layout_name=layout_name,
+    ).checked()
     if norm_dxf.normalized:
         parsed = (norm_dxf.tables, norm_dxf.entities)
         dxf_blocks = norm_dxf.blocks
@@ -474,7 +476,7 @@ def check_sheet(dxf, pdf, row, caxa=False, *, section=None, profile=None):
         result = audit.audit_pair(dxf, pdf, expected_paper=row["paper"], mode=row["mode"],
                                   caxa_compat=caxa, opaque_disks=row.get("opaque_disks", ()),
                                   parsed_dxf=parsed, pdf_document=doc, profile=prof,
-                                  dxf_blocks=dxf_blocks)
+                                  dxf_blocks=dxf_blocks, normalized=norm_dxf)
     findings.extend("BASE_AUDIT: " + msg for msg in result["issues"])
     if row["mode"] == "assembly":
         bom = result["assembly_drc"]
@@ -496,16 +498,26 @@ def check_sheet(dxf, pdf, row, caxa=False, *, section=None, profile=None):
     if "leaders" in row:
         required.update(("balloon", "text_notes"))
     findings.extend(layer_issues(parsed[0], required, profile=prof))
-    findings.extend(check_inserts(parsed[1], views, profile=prof))
+    findings.extend(check_inserts(original_entities, views, profile=prof))
     leaders = None
     if "leaders" in row:
-        leaders = leader_check.review_leaders(parsed[1], row["leaders"], profile=prof)
+        # Keep top-level view references for the legacy drawing checks. Leader
+        # geometry uses the same expanded representation as its standalone CLI.
+        leader_entities = parsed[1]
+        if any(e["kind"] == "INSERT" for e in leader_entities):
+            leader_entities = sn.normalize_parsed(
+                parsed[0], leader_entities, dxf_blocks, block_bases=bbases,
+                expand_all_inserts=True, normalize_scaled_frame=False, normalize_paperspace=False,
+            ).checked().entities
+        leaders = leader_check.review_leaders(leader_entities, row["leaders"], profile=prof,
+                                              layer_table=dp.parse_layer_table(parsed[0]))
         findings.extend("LEADER: " + msg for msg in leaders["findings"])
     patterns = []
     if "patterns" in row:
         printed_circles = hole_projection.review_printed_circles(pdf, row["patterns"], profile=prof)
         for pattern in row["patterns"]:
-            obs = pattern_projection.review_pattern(parsed[1], pattern, profile=prof)
+            obs = pattern_projection.review_pattern(parsed[1], pattern, profile=prof,
+                                                    layer_table=dp.parse_layer_table(parsed[0]))
             ink_obs = printed_circles[pattern["id"]]
             obs["findings"].extend(ink_obs.pop("findings"))
             obs.update(ink_obs)
@@ -580,7 +592,7 @@ def summarize_release(result):
     return summary
 
 
-def release(directory, spec, caxa=False, sheet=None, sections=None, *, profile=None):
+def release(directory, spec, caxa=False, sheet=None, sections=None, *, profile=None, layout_name=None):
     prof = profile if profile == "auto" else dp.resolve_profile(profile)
     rows = check_spec(spec)
     selected_no = None
@@ -635,7 +647,7 @@ def release(directory, spec, caxa=False, sheet=None, sections=None, *, profile=N
                     findings.append(f"FINGERPRINT_MISMATCH: {path.name}")
         try:
             checked = check_sheet(files[".dxf"], files[".pdf"], row, caxa,
-                                  section=sections.get(row["drawing_no"]), profile=prof)
+                                  section=sections.get(row["drawing_no"]), profile=prof, layout_name=layout_name)
         except (OSError, ValueError, RuntimeError, KeyError, IndexError) as exc:
             if dwg_issue:
                 findings.append(f"{stem}: {dwg_issue}")
@@ -680,7 +692,7 @@ def main():
     try:
         prof = dp.profile_from_args(args)
         result = release(args.directory.resolve(), load_manifest(args.manifest),
-                         args.caxa_compat, sheet=args.sheet, profile=prof)
+                         args.caxa_compat, sheet=args.sheet, profile=prof, layout_name=args.layout_name)
     except (OSError, ValueError, OverflowError) as exc:
         parser.error(str(exc))
     output = summarize_release(result) if args.summary else result

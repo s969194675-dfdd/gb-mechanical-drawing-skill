@@ -135,13 +135,12 @@ def pdf_lines(page, *, profile=None, return_mode: bool = False):
     prof = dp.resolve_profile(profile)
     w_lo, w_hi = prof.pdf_contour_width_mm
     require(not page.rotation, "rotated PDF needs explicit mapping")
-    has_ocg = dp.pdf_has_ocg_layers(page)
-    pdf_mode = "ocg_layers" if has_ocg else "stroke_style_fallback"
-    bands = None if has_ocg else dp.pdf_stroke_width_bands(page, prof)
+    paths, pdf_mode, bands, unclassified = dp.pdf_vectors(page, prof)
     def paper(pt):
         return (pt.x / PT, (page.rect.height - pt.y) / PT)
     result = []
-    for path in page.get_drawings():
+    for path in paths:
+        has_ocg = bool(path.get("layer"))
         if not dp.pdf_path_matches_role(path, prof, "contour", has_ocg=has_ocg, stroke_bands=bands):
             continue
         w_raw = path.get("width")
@@ -220,7 +219,7 @@ def check_body(body, model, dxf, parsed, *, profile=None):
                 failed=[k for k,v in results.items() if not v["ok"]])
 
 
-def inspect_projection(path, dxf, orientation, offset, scale, margin=1.0, cut_at=None, *, profile=None):
+def inspect_projection(path, dxf, orientation, offset, scale, margin=1.0, cut_at=None, *, profile=None, layout_name=None):
     """Read one external view or a full section using user-supplied paper coordinates of world zero."""
     require(len(offset) == 2 and all(math.isfinite(v) for v in offset), "view origin")
     require(math.isfinite(margin) and margin > 0, "view margin")
@@ -238,10 +237,7 @@ def inspect_projection(path, dxf, orientation, offset, scale, margin=1.0, cut_at
         origin = tuple(cut_at * d for d in normal)
         edges = retained_section(body, offset, scale, origin=origin, normal=normal, right=right)
     dxf = Path(dxf)
-    expand_all = profile not in (None, "gb_skill") and not (
-        isinstance(profile, dp.DrawingProfile) and profile.is_default_gb_skill
-    )
-    norm_dxf = sn.normalize_dxf(dxf, expand_all_inserts=expand_all)
+    norm_dxf = sn.prepare_dxf(dxf, layout_name=layout_name)
     tables, ents = norm_dxf.tables, norm_dxf.entities
     prof = dp.bind_profile(profile, tables, ents)
     editable = dxf_lines(tables, ents, profile=prof)
@@ -262,23 +258,27 @@ def inspect_projection(path, dxf, orientation, offset, scale, margin=1.0, cut_at
 
 
 if __name__ == "__main__":
-    import argparse
-    import json
-    from pathlib import Path
+    try:
+        import argparse
+        import json
+        from pathlib import Path
 
-    cli = argparse.ArgumentParser(description=__doc__)
-    cli.add_argument("step", type=Path)
-    cli.add_argument("dxf", type=Path)
-    cli.add_argument("--view", choices=["top", "front", "left", "right"], required=True)
-    cli.add_argument("--offset", type=float, nargs=2, required=True, metavar=("X", "Y"))
-    cli.add_argument("--scale", type=float, required=True)
-    cli.add_argument("--margin", type=float, default=1.0)
-    cli.add_argument("--cut-at", type=float, help="Signed plane location along the selected view normal, in model mm")
-    dp.add_profile_args(cli)
-    args = cli.parse_args()
-    output = inspect_projection(
-        args.step, args.dxf, args.view, args.offset, args.scale, args.margin, args.cut_at,
-        profile=dp.profile_from_args(args),
-    )
-    print(json.dumps(output, ensure_ascii=False, indent=2, allow_nan=False))
-    raise SystemExit(int(output["status"] != "PASS_SCOPED"))
+        cli = argparse.ArgumentParser(description=__doc__)
+        cli.add_argument("step", type=Path)
+        cli.add_argument("dxf", type=Path)
+        cli.add_argument("--view", choices=["top", "front", "left", "right"], required=True)
+        cli.add_argument("--offset", type=float, nargs=2, required=True, metavar=("X", "Y"))
+        cli.add_argument("--scale", type=float, required=True)
+        cli.add_argument("--margin", type=float, default=1.0)
+        cli.add_argument("--cut-at", type=float, help="Signed plane location along the selected view normal, in model mm")
+        dp.add_profile_args(cli)
+        args = cli.parse_args()
+        output = inspect_projection(
+            args.step, args.dxf, args.view, args.offset, args.scale, args.margin, args.cut_at,
+            profile=dp.profile_from_args(args), layout_name=args.layout_name,
+        )
+        print(json.dumps(output, ensure_ascii=False, indent=2, allow_nan=False))
+        raise SystemExit(int(output["status"] != "PASS_SCOPED"))
+    except sn.NormalizationError as exc:
+        print(json.dumps({"status": "UNVERIFIED", "reason": str(exc)}, ensure_ascii=False))
+        raise SystemExit(2)

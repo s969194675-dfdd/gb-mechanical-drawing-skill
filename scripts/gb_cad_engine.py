@@ -395,6 +395,13 @@ class GBDrawing:
                 time.sleep(0.3)
         return False
 
+    def _begin_pdfshx(self):
+        self._pdfshx_orig = self._read_pdfshx(self.doc)
+        if self._pdfshx_orig is None:
+            raise RuntimeError("PDFSHX original value unavailable; export cancelled before changing it")
+        if not self._write_pdfshx(self.doc, 2):
+            raise RuntimeError("PDFSHX=2 could not be verified")
+
     def restore_pdfshx(self) -> int | None:
         """Safely restore AutoCAD's original global PDFSHX value before closing the document."""
         if self._pdfshx_restored or self._pdfshx_orig is None or self._closed:
@@ -402,7 +409,7 @@ class GBDrawing:
         if self._write_pdfshx(self.doc, self._pdfshx_orig):
             self._pdfshx_restored = True
             return self._pdfshx_orig
-        return None
+        raise RuntimeError(f"PDFSHX restore failed; check AutoCAD setting (expected {self._pdfshx_orig})")
 
     def _set_layer(self, layer: str):
         """Switch ActiveLayer only when needed to avoid redundant per-entity COM round-trips."""
@@ -428,8 +435,7 @@ class GBDrawing:
         # Export SHX text as clean searchable invisible text (no yellow comment popups in PDF readers,
         # and readable by PyMuPDF page.get_text('dict') for Layer-1 digit occlusion auditing!)
         # Record the user's original PDFSHX so save_and_plot() / context exit restores it safely.
-        self._pdfshx_orig = self._read_pdfshx(doc)
-        self._write_pdfshx(doc, 2)
+        self._begin_pdfshx()
 
         # Load HIDDEN2 / CENTER2 / PHANTOM2 from acadiso.lin
         for lt in ("HIDDEN2", "CENTER2", "PHANTOM2"):

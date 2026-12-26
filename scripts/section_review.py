@@ -134,10 +134,9 @@ def _print_check(pdf, parts, window, *, profile=None):
     with fitz.open(pdf) as doc:
         page = doc[0]
         display = page.get_displaylist(annots=False)
-        has_ocg = dp.pdf_has_ocg_layers(page)
-        pdf_mode = "ocg_layers" if has_ocg else "stroke_style_fallback"
-        bands = None if has_ocg else dp.pdf_stroke_width_bands(page, prof)
-        for path in page.get_drawings():
+        paths, pdf_mode, bands, unclassified = dp.pdf_vectors(page, prof)
+        for path in paths:
+            has_ocg = bool(path.get("layer"))
             if (not dp.pdf_path_matches_role(path, prof, "hatch", has_ocg=has_ocg, stroke_bands=bands)
                     or path["type"] not in ("s", "fs")
                     or not path.get("color") or max(path["color"]) > .6
