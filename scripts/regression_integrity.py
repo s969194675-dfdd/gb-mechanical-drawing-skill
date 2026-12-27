@@ -79,6 +79,32 @@ class Integrity(unittest.TestCase):
         self.assertEqual(data["status"], "REVIEW")
         self.assertEqual(data["checks"]["strict"]["result"]["unmapped_active_layers"], {"UNKNOWN": 1})
 
+    def test_dxf_unicode(self):
+        for text, bad in ((r"\U+89D2\U+710A", True), ("角焊", True), ("倒角", False)):
+            self.sheet(extra=lambda s: s.add_mtext(text, (190, 140)))
+            result = audit.audit_pair(self.dxf, self.pdf)
+            self.assertEqual(any("Welded-assembly" in x for x in result["issues"]), bad)
+
+    def test_concentric_and_offset_diameter_rails(self):
+        from sheet_scan import inspect_sheet
+        for dx in (0, 4):
+            s = SheetBuilder("A4", "TEST-P01")
+            for x, radius, angle in [(120, 26, 35), (120+dx, 12, 145)]:
+                s.add_circle(x, 120, radius)
+                s.add_diametric_dim(x, 120, radius, angle, radius*2, mtext_label="%%c"+str(radius*2))
+            s.save(self.dxf.with_suffix(""), with_dwg=False)
+            hits = [f["xy_mm"] for f in inspect_sheet(self.dxf)["findings"] if f["rule"] == "CROSS"]
+            self.assertEqual(hits, [[122., 121.4]] if dx else [])
+
+    def test_arrow_tip_flat(self):
+        for width in (.04, .5):
+            with fitz.open() as doc:
+                p = doc.new_page()
+                pts = [(100, 100), (109, 98.5), (109, 101.5), (100, 100+width*72/25.4)]
+                p.draw_polyline(pts+[pts[0]], fill=(0, 0, 0), color=None)
+                self.pdf.write_bytes(doc.tobytes())
+            self.assertEqual(len(dd.graphic(self.pdf)[0]), int(width < .05))
+
     def test_text_overlap(self):
         def labels(s):
             for text in ("456", "123", "123"):

@@ -6,7 +6,7 @@ import math
 from pathlib import Path
 
 import numpy as np
-from cad_section import frame, vec
+from section_frame import frame, vec
 from region_paths import assemble
 
 

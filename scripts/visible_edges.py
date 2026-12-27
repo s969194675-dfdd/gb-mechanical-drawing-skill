@@ -15,7 +15,7 @@ from shapely.ops import unary_union
 import sheet_scan as sc
 import sheet_normalize as sn
 from drawing_io import open_pdf
-import step_views as sv
+import ocp_core as sv
 import drawing_profile as dp
 from _common import require
 from edge_coverage import compare, _clip, ink_check, PT
@@ -226,7 +226,7 @@ def check_body(body, model, dxf, parsed, *, profile=None):
                 failed=[k for k,v in results.items() if not v["ok"]])
 
 
-def inspect_projection(path, dxf, orientation, offset, scale, margin=1.0, cut_at=None, *, profile=None, layout_name=None, normalized=None, pdf_document=None):
+def inspect_projection(path, dxf, orientation, offset, scale, margin=1.0, cut_at=None, *, profile=None, layout_name=None, normalized=None, pdf_document=None, snapshot=None):
     """Read one external view or a full section using user-supplied paper coordinates of world zero."""
     require(len(offset) == 2 and all(math.isfinite(v) for v in offset), "view origin")
     require(math.isfinite(margin) and margin > 0, "view margin")
@@ -236,7 +236,14 @@ def inspect_projection(path, dxf, orientation, offset, scale, margin=1.0, cut_at
         "left": ((-1, 0, 0), (0, -1, 0)),
         "right": ((1, 0, 0), (0, 1, 0)),
     }[orientation]
-    body = sv.shape(path)
+    if snapshot is not None:
+        snapshot.digest("step", path)
+        snapshot.digest("dxf", dxf)
+        snapshot.digest("pdf", Path(dxf).with_suffix(".pdf"))
+        require(normalized is None or normalized is snapshot.normalized, "wrong normalized snapshot")
+        require(profile is None or profile is snapshot.profile, "wrong snapshot profile")
+        normalized, profile = snapshot.normalized, snapshot.profile
+    body = sv.shape(path) if snapshot is None else snapshot.body
     if cut_at is None:
         edges = projection(body, offset, scale, normal=normal, right=right)
     else:
@@ -254,9 +261,11 @@ def inspect_projection(path, dxf, orientation, offset, scale, margin=1.0, cut_at
         page = doc[0]
         printed, pdf_mode = pdf_lines(page, profile=prof, return_mode=True)
         result = check_view(page, edges, editable, printed, margin=margin)
+    def digest(key, source):
+        return sv.sha(source) if snapshot is None else snapshot.digest(key, source)
     out = dict(view=orientation, offset=offset, scale=scale, cut_at=cut_at,
                profile=prof.name, profile_status=prof.profile_status, pdf_mode=pdf_mode,
-               step_sha256=sv.sha(path), dxf_sha256=sv.sha(dxf), pdf_sha256=sv.sha(pdf),
+               step_sha256=digest("step", path), dxf_sha256=digest("dxf", dxf), pdf_sha256=digest("pdf", pdf),
                status="PASS_SCOPED" if (result["ok"] and not prof.is_partial) else "REVIEW",
                result=result)
     if norm_dxf.normalized:

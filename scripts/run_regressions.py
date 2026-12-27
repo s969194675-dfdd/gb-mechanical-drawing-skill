@@ -32,6 +32,7 @@ GROUPS = [
     "reliability",
     "review",
     "integrity",
+    "rules",
 ]
 
 

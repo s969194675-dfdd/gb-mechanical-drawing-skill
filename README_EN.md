@@ -3,10 +3,10 @@
 [中文](README.md) | English | [Changelog](CHANGELOG.md)
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/Version-v8.1.1-informational.svg)](pyproject.toml)
+[![Version](https://img.shields.io/badge/Version-v8.2.0-informational.svg)](pyproject.toml)
 [![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3776AB.svg)](pyproject.toml)
 [![Platforms](https://img.shields.io/badge/Platforms-macOS%20%C2%B7%20Linux%20%C2%B7%20Windows-lightgrey.svg)](pyproject.toml)
-[![Offline Regressions](https://img.shields.io/badge/Regressions-21%2F21%20groups%20(473%20tests)-brightgreen.svg)](scripts/run_regressions.py)
+[![Offline Regressions](https://img.shields.io/badge/Regressions-22%2F22%20groups%20(515%20tests)-brightgreen.svg)](scripts/run_regressions.py)
 [![CI](https://github.com/s969194675-dfdd/gb-mechanical-drawing-skill/actions/workflows/ci.yml/badge.svg)](https://github.com/s969194675-dfdd/gb-mechanical-drawing-skill/actions/workflows/ci.yml)
 
 **`gb-mechanical-drawing-skill`** is an open-source **Agent Skill + deterministic Python toolkit** for **GB/T mechanical drawing**, uniting **AutoCAD COM drafting**, **STEP 3D checks**, and **profile-neutral DXF/PDF DRC** — 100% offline for Codex CLI, Claude Code, and Antigravity.
@@ -84,7 +84,7 @@ Prompt your agent directly — [SKILL.md](SKILL.md) routes the pipeline automati
 Windows PowerShell 5.1 UTF-8 BOM output is natively handled by `render_inspection.py`:
 
 ```bash
-# Core regressions (16/16, 275 tests; use --all with OCP for 21/21, 473 tests)
+# Core regressions (17/17, 307 tests; use --all with OCP for 22/22, 515 tests)
 python -B scripts/run_regressions.py --no-ocp
 
 # Single DXF/PDF read-only audit (gb_skill default, --profile auto, or --map <profile.json>)
@@ -102,8 +102,10 @@ python -B scripts/brep_summary.py path/to/part.step && python -B scripts/hlr_dum
 
 ---
 
-## What's New (`v8.1.1` / `v8.1.0` / `v8.0.2` / `v8.0.1` / `v8.0.0`)
+## What's New (`v8.2.0` / `v8.1.2` / `v8.1.1` / `v8.1.0` / `v8.0.2` / `v8.0.1` / `v8.0.0`)
 
+- **v8.2.0** Shares DXF, PDF and STEP work within a single review. Adds conservative bore rays, clear hidden arcs, an explicit manual rib hatch plan, and a recording canvas for 21 portable macros.
+- **v8.1.2** Adds conservative cross-bore checks, native MTEXT receipt validation, short-gap arc and arrow controls, and 24 isolated rule mutations.
 - **v8.1.1** Checks DXF integrity, active layers, printed alignment and diameter values. Flags uncertain bore ends and improves section verification.
 - **v8.1.0** Review a DXF and its PDF together, inspect a local HTML report, draft a layer map or replay pinned CAD exports. [review_sheet.py](references/review_sheet.md)
 - **v8.0.2** checks block expansion limits and base points, isolates paper layouts with `--layout-name`, and examines mixed PDF layers per path. Low-confidence probes require review.

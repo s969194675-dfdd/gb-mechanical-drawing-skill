@@ -57,7 +57,7 @@ class ProjectionTests(unittest.TestCase):
                 p = self.files[code]
                 parsed = copy.deepcopy(self.parsed[code])
                 edit(parsed[1])
-                with patch.object(gate.audit, "parse_dxf", return_value=parsed):
+                with patch.object(gate, "read_sheet", return_value=(parsed, *gate.read_sheet(p.with_suffix(".dxf"))[1:])):
                     result = gate.check_sheet(p.with_suffix(".dxf"), p.with_suffix(".pdf"), self.rows[code])
                 self.assertTrue(any(v.startswith(prefix) for v in result["findings"]), result)
                 self.assertFalse(any("FINGERPRINT" in v for v in result["findings"]))

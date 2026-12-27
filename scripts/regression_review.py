@@ -47,6 +47,133 @@ class ReviewTests(unittest.TestCase):
     def save(self, obj):
         self.cfg.write_text(setup.encode(obj), encoding="utf-8")
 
+    def test_single_parse_per_scope(self):
+        import drawing_io as dio
+        get = fitz.Page.get_drawings
+        with patch.object(dio, "iter_pairs", wraps=dio.iter_pairs) as parse, \
+                patch.object(fitz.Page, "get_drawings", autospec=True, side_effect=get) as paths:
+            one, _ = rs.review(self.dxf)
+            self.assertEqual((parse.call_count, paths.call_count), (1, 1))
+            two, _ = rs.review(self.dxf)
+            self.assertEqual((parse.call_count, paths.call_count), (2, 2))
+            self.assertEqual(one, two)
+
+    def test_snapshot_digest_guard(self):
+        import os
+        s = rs.SheetSnapshot.capture(dict(dxf=self.dxf, pdf=self.pdf), "auto", None)
+        st = self.dxf.stat()
+        original = self.dxf.read_bytes()
+        self.dxf.write_bytes(original[:-1]+bytes([original[-1] ^ 1]))
+        os.utime(self.dxf, ns=(st.st_atime_ns, st.st_mtime_ns))
+        with self.assertRaisesRegex(ValueError, "changed"):
+            s.verify()
+        with self.assertRaisesRegex(ValueError, "wrong snapshot"):
+            s.digest("dxf", self.part)
+
+    def test_snapshot_missing_pdf_arrives(self):
+        self.pdf.unlink()
+        s = rs.SheetSnapshot.capture(dict(dxf=self.dxf, pdf=self.pdf), "auto", None)
+        s.verify()
+        self.pdf.write_bytes(b"late")
+        with self.assertRaisesRegex(ValueError, "changed"):
+            s.verify()
+
+    def test_snapshot_partial_evidence(self):
+        self.pdf.write_bytes(b"broken")
+        report, _ = rs.review(self.dxf)
+        self.assertIn(dict(check="print", status="UNVERIFIED"), report["coverage_gaps"])
+        self.assertNotEqual(report["status"], "CLEAR_SCOPED")
+        self.assertEqual(report["checks"]["projection"]["status"], "NOT_TESTED")
+
+    def test_recorded_macros(self):
+        from drafting_canvas import DrawingCanvas, RecordingCanvas
+        canvas = RecordingCanvas()
+        self.assertIsInstance(canvas, DrawingCanvas)
+        self.assertFalse(canvas.capabilities.native_dimensions)
+        canvas.rect(1, 2, 5, 6)
+        canvas.hidden_line((1, 2), (2, 3))
+        self.assertEqual(canvas.operations[0][1:3], (((1, 2), (5, 2), (5, 6), (1, 6)), True))
+        self.assertEqual(canvas.operations[1][3], "03_细虚线_不可见")
+        canvas.slot((10, 10), 3, 2)
+        self.assertEqual(sum(op[0] == "arc" for op in canvas.operations), 2)
+
+        def tf(x, y):
+            return x+10, y+10
+        a, b = (10, 10), (30, 10)
+        canvas = RecordingCanvas("A3")
+        canvas.hidden_line(a, b)
+        canvas.rect(1, 2, 5, 6)
+        canvas.make_wavy_pts(a, b)
+        canvas.wavy_break(a, b)
+        canvas.slot(a, 3, 2)
+        canvas.detail_circle(a, 3, "B", b)
+        canvas.draw_ext_thread_stud(tf, 5, 4, 3, 0, 2, 20)
+        canvas.draw_int_thread_hole(tf, 5, 4, 12, 17)
+        canvas.draw_thread_plan(a, 5, 4)
+        canvas.draw_counterbore_section(tf, 4, 7, 20, 3, 0)
+        canvas.pcd_holes(a, 9, 2, 4)
+        canvas.project_revolved_left_view(a, [(8,0,20,"outer"), (3,0,20,"bore")])
+        canvas.draw_keyway_section(a, 8, 4, 2)
+        canvas.draw_bearing_simplified(10, 10, 6, 3, 8)
+        canvas.draw_hex_bolt_head(a, 8, 6)
+        canvas.centerline(a, b)
+        canvas.circle_centerlines(a, 5)
+        canvas.draw_view_title("B", a)
+        canvas.draw_tech_notes(["示例"], a)
+        canvas.draw_frame_and_titleblock("试件", "A-P01", "示例", "1:1")
+        canvas.draw_first_angle_symbol(15, 20)
+        canvas.hatch_polygon([(0,0),(6,0),(6,6),(0,6)], inner_loops=[((3,3),1)])
+        self.assertEqual(canvas.operations[-1][-1], (((3, 3), 1),))
+        self.assertEqual({row[0] for row in canvas.operations},
+                         {"line", "circle", "arc", "poly", "hatch_polygon", "mtext"})
+
+    def test_paper_contract(self):
+        from drafting_canvas import RecordingCanvas
+        from gb_spec import PAPER_DIMS
+        from gb_cad_engine import GBDrawing
+        self.assertTrue(GBDrawing.capabilities.native_dwg)
+        for paper, (width, height, _, _) in PAPER_DIMS.items():
+            canvas = RecordingCanvas(paper)
+            self.assertEqual((canvas.spec["w"], canvas.spec["h"]), (width, height))
+            canvas.draw_frame_and_titleblock("试件", "A-P01", "示例", "1:1", "合成")
+            self.assertIn("A-P01", [op[1] for op in canvas.operations if op[0] == "mtext"])
+
+    def test_native_receipt(self):
+        ss = rs.sheet_scan
+        baseline = ss.inspect_sheet(self.dxf)
+        boxes = {}
+        for e in rs.sn.prepare_dxf(self.dxf).entities:
+            if e["kind"] == "MTEXT":
+                x, y = ss.xy(e["tags"])
+                boxes[ss.get(e["tags"], 5)] = [x-1, y-1, x+1, y+1]
+        dwg = self.dxf.with_suffix(".dwg")
+        dwg.write_bytes(b"fixture")
+        row = dict(code=baseline["drawing_no"], labels=boxes, readonly_reopen=True,
+                   sha256={f.name: sha(f) for f in (self.dxf, self.pdf, dwg)})
+        evidence = dict(sheets=[row])
+        self.save(evidence)
+        self.assertEqual(rs.review(self.dxf)[0]["text_bounds"], "ESTIMATED")
+        self.cli(rs, self.dxf, "--profile", "gb_skill", "--native-receipt", self.cfg, "--out", self.out)
+        data = json.loads(self.out.read_text(encoding="utf8"))
+        self.assertEqual(data["text_bounds"], "NATIVE_MTEXT")
+        self.assertEqual(data["checks"]["layout"]["result"], ss.inspect_sheet(self.dxf, native=evidence))
+        self.assertEqual(data["fingerprints"]["dwg"], sha(dwg))
+        for values in ([0,0,0,1], [-12,-12,-11,-11], [True,0,4,3]):
+            wrong = dict(boxes)
+            wrong[next(iter(wrong))] = values
+            self.save(dict(sheets=[dict(row, labels=wrong)]))
+            result, _ = rs.review(self.dxf, native_receipt=self.cfg)
+            self.assertEqual(result["text_bounds"], "UNVERIFIED")
+        for broken in (None, dict(sheets=[]), dict(sheets=[dict(row, labels={})]),
+                       dict(sheets=[dict(row, readonly_reopen=False)]), dict(sheets=[row, row]), evidence):
+            self.save(broken)
+            if broken is evidence:
+                dwg.write_bytes(b"stale")
+            result, _ = rs.review(self.dxf, native_receipt=self.cfg)
+            self.assertEqual(result["text_bounds"], "UNVERIFIED")
+            self.assertEqual(result["checks"]["layout"]["status"], "UNVERIFIED")
+            self.assertNotEqual(result["status"], "CLEAR_SCOPED")
+
     def test_reuse(self):
         with patch.object(rs.sn, "prepare_dxf", wraps=rs.sn.prepare_dxf) as parse, \
                 patch.object(fitz, "open", wraps=fitz.open) as opened:

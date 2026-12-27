@@ -69,7 +69,7 @@ class Reliability(unittest.TestCase):
         definition = {"B": [entity("CIRCLE", {8: "0", 10: 0, 20: 0, 40: 3})]}
         spec = [dict(id="H", diameter_mm=6, end=dict(center=[20, 20], scale=1),
                      profiles=[dict(axis="y", view="front", center=20, spans=[[30, 40]], scale=1)])]
-        with patch.object(sn, "with_blocks", return_value=(({}, model), definition)):
+        with patch.object(sn, "read_sheet", return_value=(({}, model), definition, {})):
             norm = sn.prepare_dxf("example.dxf")
         self.assertEqual(holes.check_holes(norm.entities, spec)[0]["findings"], [])
 

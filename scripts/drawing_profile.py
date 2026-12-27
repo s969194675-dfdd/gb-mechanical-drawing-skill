@@ -16,7 +16,7 @@ import re
 from typing import Any, Iterable
 
 from _common import strict_json as _read_json
-from drawing_io import get_tag
+from drawing_io import get_tag, pdf_paths
 
 ROLES: tuple[str, ...] = (
     "contour",
@@ -1057,7 +1057,7 @@ def infer_auto_profile(
             if not in_ftb:
                 if len(lbl) == 1 and lbl in "ABCDEFGH":
                     st["short_datum_txt"] = True
-                if lbl.isdigit() and 1 <= int(lbl) <= 99:
+                if lbl.isdecimal() and len(lbl) <= 2 and 1 <= int(lbl) <= 99:
                     st["int_texts_outside"] += 1
 
     # 3. Check whether drawing is mixed single-layer ByEntity vs multi-layer ByLayer
@@ -1543,7 +1543,7 @@ def probe_coverage(profile, findings, entities, roles, layer_table=None):
 
 def pdf_has_ocg_layers(page) -> bool:
     """Return True if a PyMuPDF page carries OCG layer tags on its vector drawings."""
-    for path in page.get_drawings():
+    for path in pdf_paths(page):
         if path.get("layer"):
             return True
     return False
@@ -1557,7 +1557,7 @@ def _vector_mode(paths):
 
 
 def pdf_inspect_mode(page) -> str:
-    return _vector_mode(page.get_drawings())
+    return _vector_mode(pdf_paths(page))
 
 
 def pdf_uses_layer_mapping(path, profile):
@@ -1567,7 +1567,7 @@ def pdf_uses_layer_mapping(path, profile):
 
 
 def pdf_vectors(page, profile):
-    paths = page.get_drawings()
+    paths = pdf_paths(page)
     mode = _vector_mode(paths)
     bands = (None if mode == "ocg_layers" and not profile.pdf_style_layers
              else pdf_stroke_width_bands(page, profile, paths=paths))
@@ -1651,7 +1651,7 @@ def pdf_stroke_width_bands(
     """Estimate ``contour`` and ``thin`` stroke-width bands (mm) for stroke-based fallback."""
     c_lo, c_hi = profile.pdf_contour_width_mm
     hist: Counter[float] = Counter()
-    for path in (page.get_drawings() if paths is None else paths):
+    for path in (pdf_paths(page) if paths is None else paths):
         if pdf_uses_layer_mapping(path, profile) or path.get("type") not in ("s", "fs"):
             continue
         col = path.get("color")

@@ -56,7 +56,7 @@ class ReleaseRegression(unittest.TestCase):
         table, ents = gate.audit.parse_dxf(dxf)
         entities = [e for e in ents if gate.audit.get_tag(e["tags"], 8) != "13_装配序号"]
         self.assertLess(len(entities), len(ents))
-        with patch.object(gate.audit, "parse_dxf", return_value=(table, entities)):
+        with patch.object(gate, "read_sheet", return_value=((table, entities), *gate.read_sheet(dxf)[1:])):
             result = gate.check_sheet(dxf, pdf, row)
         self.assertEqual(result["mode"], "assembly")
         self.assertTrue(any("BOM items missing balloons" in f for f in result["findings"]))
@@ -75,7 +75,7 @@ class ReleaseRegression(unittest.TestCase):
                            gate.audit.get_tag(e["tags"], 5) == "320")
                 self.assertAlmostEqual(float(gate.audit.get_tag(ent["tags"], 42)), 15)
                 ent["tags"] = [(k, v) for k, v in ent["tags"] if k != 1] + [(1, text)]
-                with patch.object(gate.audit, "parse_dxf", return_value=(table, entities)):
+                with patch.object(gate, "read_sheet", return_value=((table, entities), *gate.read_sheet(dxf)[1:])):
                     result = gate.check_sheet(dxf, pdf, row)
                 self.assertTrue(any(f.startswith(code) for f in result["findings"]), result)
 

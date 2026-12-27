@@ -33,7 +33,7 @@ class Features(unittest.TestCase):
         cls.wall_handles = list(cls.pkg["p01_extra"]["wall_handles"].values())
 
     def test_single_sheet_parse_count_and_scope(self):
-        with patch.object(gate.audit, "parse_dxf", wraps=gate.audit.parse_dxf) as parser:
+        with patch.object(gate, "read_sheet", wraps=gate.read_sheet) as parser:
             result = gate.release(self.drawings, self.spec, True, sheet="gb-p01")
             self.assertEqual(parser.call_count, 1)
         summary = gate.summarize_release(result)
@@ -73,7 +73,7 @@ class Features(unittest.TestCase):
             with self.subTest(handle=handle):
                 self.assertEqual(hp.check_holes(altered, self.holes)[0]["status"], "FAIL")
         altered = [e for e in self.entities if tag(e, 5) != self.wall_handles[0]]
-        with patch.object(gate.audit, "parse_dxf", return_value=(self.tables, altered)):
+        with patch.object(gate, "read_sheet", return_value=((self.tables, altered), *gate.read_sheet(self.dxf)[1:])):
             result = gate.check_sheet(self.dxf, self.pdf, self.row)
         self.assertIn("HOLE_PROJECTION P01-CLAMP", str(result["findings"]))
 

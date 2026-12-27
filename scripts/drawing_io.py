@@ -3,6 +3,8 @@
 from contextlib import contextmanager
 from pathlib import Path
 import fitz
+from io import BytesIO
+import math
 import re
 
 
@@ -21,9 +23,19 @@ def open_pdf(path, document=None):
     yield document
 
 
-def iter_pairs(path: Path | str):
+def pdf_paths(page):
+    """Cache read-only paths only for an explicitly owned review document."""
+    cache = getattr(getattr(page, "parent", None), "_drawing_paths", None)
+    if cache is None:
+        return page.get_drawings()
+    if page.number not in cache:
+        cache[page.number] = page.get_drawings()
+    return cache[page.number]
+
+
+def iter_pairs(path: Path | str, *, content=None):
     """Read text DXF without resynchronizing damaged records or guessing units."""
-    with Path(path).open("rb") as f:
+    with (Path(path).open("rb") if content is None else BytesIO(content)) as f:
         # Old exports may carry long 999 comments before HEADER.
         header = bytearray()
         while True:
@@ -166,6 +178,8 @@ class _BlockCollector:
 
     def __init__(self):
         self.parts = {}
+        self.bases = {}
+        self._base = {}
         self._pending_section = False
         self._in_blocks = False
         self._seen_blocks = False
@@ -195,6 +209,9 @@ class _BlockCollector:
 
     def _feed_blocks(self, k, v):
         if k == 0:
+            if self._state == "header" and self._name is not None:
+                self.bases[self._name] = (self._base.get(10, 0.), self._base.get(20, 0.))
+            self._base = {}
             if v == "ENDSEC":
                 if self._state in ("header", "entity"):
                     raise ValueError("malformed BLOCKS section: unclosed BLOCK")
@@ -234,6 +251,10 @@ class _BlockCollector:
             raise ValueError("malformed BLOCKS section: entity outside BLOCK")
 
         if self._state == "header":
+            if k in (10,20):
+                if k in self._base or not math.isfinite(float(v)):
+                    raise ValueError("ambiguous or invalid block base")
+                self._base[k] = float(v)
             if k == 70 and int(v) & 12:
                 raise ValueError(f"UNRESOLVED_XREF: {self._name or 'BLOCK'}")
             if k == 2:
@@ -275,14 +296,19 @@ def blocks(path):
     return _blocks(iter_pairs(path))
 
 
-def with_blocks(path):
+def read_sheet(path, *, content=None):
     # Keep one file traversal, feeding the shared block collector alongside _parse.
     collector = _BlockCollector()
 
     def records():
-        for k, v in iter_pairs(path):
+        pairs = iter_pairs(path) if content is None else iter_pairs(path, content=content)
+        for k, v in pairs:
             collector.feed(k, v)
             yield k, v
 
     parsed = _parse(records())
-    return parsed, collector.finish()
+    return parsed, collector.finish(), collector.bases
+
+
+def with_blocks(path):
+    return read_sheet(path)[:2]

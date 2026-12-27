@@ -18,18 +18,11 @@ import math
 from pathlib import Path
 from typing import Any
 
-from drawing_io import get_tag, iter_pairs, with_blocks
+from drawing_io import get_tag, iter_pairs, with_blocks, read_sheet
 
 Mat2D = tuple[float, float, float, float, float, float]  # (a, b, tx, c, d, ty)
 
-_ISO_PAPERS: dict[str, tuple[float, float, float, float]] = {
-    "A4": (297.0, 210.0, 25.0, 5.0),
-    "A4V": (210.0, 297.0, 25.0, 5.0),
-    "A3": (420.0, 297.0, 25.0, 5.0),
-    "A2": (594.0, 420.0, 25.0, 10.0),
-    "A1": (841.0, 594.0, 25.0, 10.0),
-    "A0": (1189.0, 841.0, 25.0, 10.0),
-}
+from gb_spec import PAPER_DIMS as _ISO_PAPERS
 
 _MAX_INSERT_DEPTH = 16
 _MAX_ARRAY_CELLS = 256
@@ -1313,6 +1306,7 @@ def normalize_parsed(
 def normalize_dxf(
     path: Path | str,
     *,
+    content=None,
     parsed_blocks=None,
     expand_inserts: bool = True,
     expand_all_inserts: bool = False,
@@ -1324,8 +1318,11 @@ def normalize_dxf(
 ) -> NormalizedDXF:
     """Read and structurally normalize a DXF file to 1:1 paper mm coordinates."""
     path = Path(path)
-    (tables, entities), blocks = with_blocks(path) if parsed_blocks is None else parsed_blocks
-    bbases = read_block_bases(path) if path.is_file() else {}
+    if parsed_blocks is None:
+        (tables, entities), blocks, bbases = read_sheet(path, content=content)
+    else:
+        (tables, entities), blocks = parsed_blocks
+        bbases = read_block_bases(path) if path.is_file() else {}
     return normalize_parsed(
         tables,
         entities,
@@ -1341,9 +1338,9 @@ def normalize_dxf(
     )
 
 
-def prepare_dxf(path, *, layout_name=None):
+def prepare_dxf(path, *, layout_name=None, content=None):
     """Shared, fully expanded geometry for the standalone probes."""
-    return normalize_dxf(path, expand_all_inserts=True, layout_name=layout_name).checked()
+    return normalize_dxf(path, expand_all_inserts=True, layout_name=layout_name, content=content).checked()
 
 
 def main(argv: list[str] | None = None) -> int:

@@ -11,7 +11,7 @@ import drawing_profile as dp
 import sheet_normalize as sn
 from dimension_values import diameter_text
 from print_coverage import Ink, visible
-from drawing_io import open_pdf
+from drawing_io import open_pdf, pdf_paths
 from sheet_scan import audit, get, xy, blocks
 
 EPS=.01
@@ -76,10 +76,19 @@ def graphic(pdf, pdf_document=None):
         def millimeters(pt):
             pt = pt * page.rotation_matrix
             return (pt.x*25.4/72, (page.rect.height-pt.y)*25.4/72)
-        for p in page.get_drawings():
+        for p in pdf_paths(page):
             edges=[(millimeters(s[1]),millimeters(s[2])) for s in p['items'] if s[0]=='l']
-            if visible(p,'fill') and len(edges)==3 and len(p['items'])==3:
-                points=list({v for e in edges for v in e})
+            if visible(p,'fill') and len(edges) in (3, 4) and len(p['items'])==len(edges):
+                if not all(a[1]==b[0] for a,b in zip(edges,edges[1:]+edges[:1])):
+                    continue
+                points=[e[0] for e in edges]
+                if len(points)==4:
+                    # Some exporters truncate the tip to a very short flat.
+                    i=min(range(4),key=lambda k:math.dist(*edges[k]))
+                    a,b=edges[i]
+                    if math.dist(a,b)>.05:
+                        continue
+                    points=[tuple((x+y)/2 for x,y in zip(a,b)), points[(i+2)%4], points[(i+3)%4]]
                 if len(points)==3 and ink.at(tuple(sum(axis)/3 for axis in zip(*points))):
                     arrows.append(points)
             elif visible(p,'stroke') and p.get('dashes') in ('[] 0',None):

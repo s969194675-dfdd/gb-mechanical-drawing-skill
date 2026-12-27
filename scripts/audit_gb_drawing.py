@@ -30,6 +30,7 @@ import fitz
 from print_coverage import registration
 from dimension_values import override_problem, endpoint_measurement, diameter_text
 from drawing_io import (
+    pdf_paths, read_sheet,
     blocks as parse_blocks,
     get_tag as get_tag,
     iter_pairs as iter_pairs,
@@ -42,14 +43,7 @@ from typing import NamedTuple
 
 GB_HEIGHTS = {2.5, 3.5, 5.0, 7.0, 10.0, 14.0, 20.0}
 
-PAPER_DIMS = {
-    "A4": (297.0, 210.0, 25.0, 5.0),
-    "A4V": (210.0, 297.0, 25.0, 5.0),
-    "A3": (420.0, 297.0, 25.0, 5.0),
-    "A2": (594.0, 420.0, 25.0, 10.0),
-    "A1": (841.0, 594.0, 25.0, 10.0),
-    "A0": (1189.0, 841.0, 25.0, 10.0),
-}
+from gb_spec import PAPER_DIMS
 
 BANNED_PATTERNS = [
     r"^(?:主|俯|左|右)视图?(?:\s*[\(（][^\)）]*[\)）])?$",
@@ -320,7 +314,7 @@ def _audit_print(ents, expected_paper, issues, mode, pdf_doc, profile: dp.Drawin
         tuple[tuple[float, float, float, float], list[tuple[tuple[float, float], tuple[float, float]]]]
     ] = []
     rot = page.rotation_matrix
-    for dr in page.get_drawings():
+    for dr in pdf_paths(page):
         for it in dr["items"]:
             if it[0] == "l":
                 a_pt, b_pt = it[1] * rot, it[2] * rot
@@ -1639,6 +1633,7 @@ def _audit_entities(
             if h not in GB_HEIGHTS:
                 bad_heights[h] += 1
             raw = "".join(v for c, v in t if c in (3, 1))
+            raw = re.sub(r"\\U\+([0-9A-Fa-f]{4})", lambda m: chr(int(m[1], 16)), raw)
             if "Ø" in raw:
                 issues.append(
                     f"Non-GB Latin 'Ø' found in text '{raw[:40]}' (use %%c with gbenor.shx or {{\\fgdt;n}}!)"
@@ -1670,7 +1665,9 @@ def _audit_entities(
                 dx_dir, dy_dir = 1.0, 0.0
             is_vert_txt = (abs(rot) > 0.2) or (abs(dy_dir) > abs(dx_dir))
 
-            if is_balloon and clean.isdigit():
+            if is_balloon and clean.isdigit() and not clean.isdecimal():
+                issues.append(f"Ambiguous balloon number: {clean[:30]}")
+            if is_balloon and clean.isdecimal():
                 balloon_items.add(int(clean))
                 balloon_heights.append(h)
 
@@ -1682,7 +1679,7 @@ def _audit_entities(
             ):
                 if clean == "材料":
                     bom_has_material_col = True
-                elif tx <= tb_x0 + 12.0 and clean.isdigit():
+                elif tx <= tb_x0 + 12.0 and clean.isdecimal():
                     bom_items.add(int(clean))
 
             if is_rough and clean.startswith("Ra") and ty < corner_y_thresh:
@@ -2070,10 +2067,13 @@ def audit_pair(
     if normalized is not None:
         norm_dxf = normalized.checked()
     else:
-        tables, ents = parse_dxf(dxf_path) if parsed_dxf is None else parsed_dxf
-        if dxf_blocks is None and dxf_path.is_file():
-            dxf_blocks = parse_blocks(dxf_path)
-        bbases = sn.read_block_bases(dxf_path) if (dxf_path.is_file() and dxf_blocks) else {}
+        if parsed_dxf is None and dxf_blocks is None:
+            (tables, ents), dxf_blocks, bbases = read_sheet(dxf_path)
+        else:
+            tables, ents = parse_dxf(dxf_path) if parsed_dxf is None else parsed_dxf
+            if dxf_blocks is None and dxf_path.is_file():
+                dxf_blocks = parse_blocks(dxf_path)
+            bbases = sn.read_block_bases(dxf_path) if (dxf_path.is_file() and dxf_blocks) else {}
         paper_hint = None if expected_paper == "auto" else expected_paper
         expand_all = profile not in (None, "gb_skill") and not (
             isinstance(profile, dp.DrawingProfile) and profile.is_default_gb_skill
@@ -2091,6 +2091,8 @@ def audit_pair(
     issues: list[str] = []
 
     with open_pdf(pdf_path, pdf_document) as pdf_doc:
+        if pdf_document is None:
+            pdf_doc._drawing_paths = {}
         page = _audit_print(ents, expected_paper, issues, mode, pdf_doc, prof)
 
         # Preserve raw INSERTs for the manifest and BOM checks. Expand only

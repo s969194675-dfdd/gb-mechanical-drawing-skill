@@ -97,7 +97,7 @@ def render(data, document):
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
 <title>审图 · {title}</title><style>{STYLE}</style>
 <header><div><small>GB / 单图复核</small><h1>{title}</h1></div><strong>{escape(data['status'])}</strong></header>
-<main>仅限已核范围，不能代替发布验收。图层映射 {escape(data['profile_status'])} · 未核角色 {roles}
+<main>仅限已核范围，不能代替发布验收。图层映射 {escape(data['profile_status'])} · 未核角色 {roles} · 文字边界 {escape(data.get("text_bounds", "ESTIMATED"))}
 <nav>{badges}</nav><div id="tools"><button id="reset">查看全图</button>
 <select id="level" aria-label="严重程度"><option value="">全部级别</option>{levels}</select>
 <select id="source" aria-label="检查项"><option value="">全部检查</option>{options}</select>

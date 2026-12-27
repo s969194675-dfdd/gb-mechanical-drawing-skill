@@ -7,7 +7,7 @@ import math
 import re
 from pathlib import Path
 
-from drawing_io import open_pdf
+from drawing_io import open_pdf, read_sheet
 from print_coverage import segments as _vector_segments
 import fitz
 import audit_gb_drawing as audit
@@ -393,9 +393,7 @@ def check_spec(spec):
 def check_sheet(dxf, pdf, row, caxa=False, *, section=None, profile=None, layout_name=None):
     findings = []
     number = row["drawing_no"].upper()
-    parsed = audit.parse_dxf(dxf)
-    dxf_blocks = audit.parse_blocks(Path(dxf))
-    bbases = sn.read_block_bases(dxf) if (Path(dxf).is_file() and dxf_blocks) else {}
+    parsed, dxf_blocks, bbases = read_sheet(dxf)
     expand_all = profile not in (None, "gb_skill") and not (
         isinstance(profile, dp.DrawingProfile) and profile.is_default_gb_skill
     )
@@ -414,6 +412,7 @@ def check_sheet(dxf, pdf, row, caxa=False, *, section=None, profile=None, layout
         dxf_blocks = norm_dxf.blocks
     prof = dp.bind_profile(profile, *parsed)
     with open_pdf(pdf) as doc:
+        doc._drawing_paths = {}
         dx, printed = title_candidates(dxf, pdf, row["paper"], parsed_dxf=parsed, pdf_document=doc, profile=prof)
         ink = pdf_outline_evidence(pdf, row["paper"], pdf_document=doc, profile=prof)
         if ink["status"] != "PASS":

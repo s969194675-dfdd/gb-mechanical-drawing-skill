@@ -6,6 +6,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ---
 
+## [8.2.0] - 2026-12-27
+
+- Shares DXF, PDF and STEP work within a single review. Adds conservative bore rays, clear hidden arcs, an explicit manual rib hatch plan, and a recording canvas for 21 portable macros.
+
+### Included fixes from the 8.1.2 development milestone
+
+- Adds conservative cross-bore checks, native MTEXT receipt validation, short-gap arc and arrow controls, and 24 isolated rule mutations.
+
 ## [8.1.1] - 2026-12-27
 
 - Reject damaged DXF pairs, ambiguous dimensions, unsupported explicit units and external references. Read declared legacy code pages.

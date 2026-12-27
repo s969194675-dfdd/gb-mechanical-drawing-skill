@@ -4,7 +4,8 @@ from contextlib import ExitStack
 from pathlib import Path
 import sys
 
-from _common import finite, strict_json, require, sha
+from _common import finite, strict_json, require
+from sheet_snapshot import SheetSnapshot
 import audit_gb_drawing as audit
 import direct_diameter
 from drawing_io import open_pdf
@@ -97,21 +98,22 @@ class Report:
         return self.data
 
 
-def review(path, *, step=None, profile="auto", mapping=None, layout=None, checks=None, html=False):
+def review(path, *, step=None, profile="auto", mapping=None, layout=None, checks=None, html=False, native_receipt=None):
     path = Path(path)
     require(path.suffix.lower() == ".dxf", "expected a DXF file")
     if step is not None:
         require(Path(step).is_file(), "STEP file not found")
     pdf = path.with_suffix(".pdf")
     files = dict(dxf=path, pdf=pdf, step=step, checks=checks, mapping=mapping)
-    fingerprints = {k: sha(p) for k, p in files.items() if p and Path(p).is_file()}
+    if native_receipt is not None:
+        files.update(native_receipt=Path(native_receipt), dwg=path.with_suffix(".dwg"))
+    snapshot = SheetSnapshot.capture(files, profile, layout)
     cfg = validate_checks(strict_json(checks)) if checks is not None else {}
-    norm = sn.prepare_dxf(path, layout_name=layout)
+    norm, prof, layer = snapshot.normalized, snapshot.profile, snapshot.layers
     parsed = norm.tables, norm.entities
-    require(norm.entities, "empty DXF")
-    prof = dp.bind_profile(profile, *parsed, map_path=mapping)
-    layer = dp.parse_layer_table(norm.tables)
+    fingerprints = dict(snapshot.fingerprints)
     r = Report(path)
+    r.data["text_bounds"] = "UNVERIFIED" if native_receipt is not None else "ESTIMATED"
     r.data.update(fingerprints=fingerprints, normalization=norm.summary(),
                   profile=prof.summary(), profile_status=prof.profile_status,
                   unaudited_roles=prof.unaudited_roles(norm.entities, layer_table=layer))
@@ -121,6 +123,7 @@ def review(path, *, step=None, profile="auto", mapping=None, layout=None, checks
             opened = stack.enter_context(open_pdf(pdf))
             require(opened.is_pdf and len(opened) == 1 and not opened.needs_pass, "single readable PDF required")
             doc = opened
+            doc._drawing_paths = {}
         except Exception as exc:
             r.flag("print", "PDF_UNAVAILABLE", exc, "warning")
             for key in ["print", "strict", "layout", *[k for k in cfg if k in HINT and k != "leaders"]]:
@@ -152,7 +155,15 @@ def review(path, *, step=None, profile="auto", mapping=None, layout=None, checks
             return result
 
         def scan():
-            result = sheet_scan.inspect_sheet(path, **shared)
+            native = None
+            if native_receipt is not None:
+                native = strict_json(native_receipt)
+                require(isinstance(native, dict) and isinstance(native.get("sheets"), list),
+                        "invalid native receipt")
+            result = sheet_scan.inspect_sheet(path, native=native, **shared)
+            if native is not None:
+                require(result["native_labels"] > 0, "no verified MTEXT bounds")
+                r.data["text_bounds"] = "NATIVE_MTEXT"
             for hit in result["findings"]:
                 handles = [hit[k] for k in ("a", "b") if hit[k]]
                 r.flag("layout", hit["rule"], " / ".join(handles), handles=handles, xy_mm=hit["xy_mm"])
@@ -208,7 +219,7 @@ def review(path, *, step=None, profile="auto", mapping=None, layout=None, checks
 
         def model():
             from brep_summary import summarize
-            summary = summarize(step)
+            summary = summarize(step, snapshot=snapshot)
             if summary.get("bore_review"):
                 r.flag("model", "BORE_UNVERIFIED", summary["bore_review"], "warning")
             return summary
@@ -220,7 +231,7 @@ def review(path, *, step=None, profile="auto", mapping=None, layout=None, checks
                 params = dict(view)
                 orientation = params.pop("view")
                 try:
-                    row = inspect_projection(step, path, orientation, **params, **shared)
+                    row = inspect_projection(step, path, orientation, snapshot=snapshot, **params, **shared)
                 except Exception as exc:
                     reason = f"{type(exc).__name__}: {exc}"
                     r.flag("projection", "UNVERIFIED", f"{orientation}: {reason}", "warning")
@@ -243,13 +254,17 @@ def review(path, *, step=None, profile="auto", mapping=None, layout=None, checks
             else:
                 r.checks["projection"]["status"] = "UNVERIFIED"
                 r.flag("projection", "MISSING_EVIDENCE", "投影核验需要 STEP、单页 PDF 和 views。", "warning")
-        require(fingerprints == {k: sha(p) for k, p in files.items() if p and Path(p).is_file()},
-                "input changed during review")
         result = r.finish()
+        result["coverage_gaps"] = [dict(check=k, status=val["status"])
+                                   for k, val in r.checks.items()
+                                   if val["status"] in ("UNVERIFIED", "PARTIAL")]
+        result["coverage_gaps"].extend(dict(check=f["source"], rule=f["rule"])
+                                       for f in r.findings if f["severity"] in ("warning", "info"))
         page_html = None
         if html:
             from review_html import render
             page_html = render(result, doc)
+        snapshot.verify()
         return result, page_html
 
 
@@ -259,6 +274,7 @@ def main():
     ap.add_argument("--init-profile", type=Path)
     ap.add_argument("--step", type=Path)
     ap.add_argument("--checks", type=Path)
+    ap.add_argument("--native-receipt", type=Path, help="trusted matched DWG/DXF/PDF MTEXT bounds")
     ap.add_argument("--html", type=Path)
     ap.add_argument("--out", type=Path)
     dp.add_profile_args(ap)
@@ -270,13 +286,13 @@ def main():
             if target:
                 require(target.suffix.lower() == ext and not target.exists(), f"new {ext} required: {target}")
         if args.init_profile:
-            require(not any((args.step, args.html, args.profile, args.profile_map, args.checks)),
+            require(not any((args.step, args.html, args.native_receipt, args.profile, args.profile_map, args.checks)),
                     "draft accepts only --layout-name and --out")
             data, page = draft(args.init_profile, args.layout_name), None
         else:
             data, page = review(args.dxf, step=args.step, profile=args.profile or "auto",
                                 mapping=args.profile_map, layout=args.layout_name,
-                                checks=args.checks, html=bool(args.html))
+                                checks=args.checks, html=bool(args.html), native_receipt=args.native_receipt)
         text = encode(data)
         if args.html:
             save_new(args.html, page)

@@ -117,7 +117,7 @@ class SyntheticSheets(unittest.TestCase):
     def test_gate_detects_missing_outline_without_hash(self):
         es = [e for e in self.parsed[1] if not (e["kind"] == "LWPOLYLINE"
               and audit.get_tag(e["tags"], 8) == sr.EDGE and float(audit.get_tag(e["tags"], 10)) == 180.0)]
-        with patch.object(gate.audit, "parse_dxf", return_value=(self.parsed[0], es)):
+        with patch.object(gate, "read_sheet", return_value=((self.parsed[0], es), *gate.read_sheet(self.path.with_suffix(".dxf"))[1:])):
             r = gate.check_sheet(self.path.with_suffix(".dxf"), self.path.with_suffix(".pdf"),
                                  self.row, section=self.plan)
         self.assertTrue(any("AXIAL_SECTION" in x and "missing" in x for x in r["findings"]))

@@ -18,7 +18,7 @@ import audit_gb_drawing as audit
 import drawing_profile as dp
 import sheet_normalize as sn
 from release_gate import title_candidates
-from drawing_io import blocks as blocks, with_blocks, open_pdf
+from drawing_io import blocks as blocks, with_blocks, open_pdf, read_sheet
 from collision_index import conflicts
 
 
@@ -131,9 +131,12 @@ def recognize(path, *, need_pdf=True, native=None, parsed_blocks=None, profile=N
     if path.suffix.lower()!='.dxf':
         raise ValueError('expected a DXF file')
     if normalized is None:
-        parsed,definitions=with_blocks(path) if parsed_blocks is None else parsed_blocks
+        if parsed_blocks is None:
+            parsed,definitions,bbases=read_sheet(path)
+        else:
+            parsed,definitions=parsed_blocks
+            bbases=sn.read_block_bases(path) if (path.is_file() and definitions) else {}
         tables,ents=parsed
-        bbases=sn.read_block_bases(path) if (path.is_file() and definitions) else {}
         expand_all=profile not in (None,'gb_skill') and not (
             isinstance(profile,dp.DrawingProfile) and profile.is_default_gb_skill
         )
@@ -182,9 +185,20 @@ def recognize(path, *, need_pdf=True, native=None, parsed_blocks=None, profile=N
             if sha(candidate)!=r['sha256'][candidate.name]:
                 raise ValueError('stale native record: '+candidate.name)
         boxes=r['labels']
-        expected={get(e['tags'],5) for e in ents if e['kind']=='MTEXT' and not int(get(e['tags'],67,0))}
-        if not boxes or set(boxes)!=expected:
+        expected=[e['tags'] for e in ents if e['kind']=='MTEXT' and not int(get(e['tags'],67,0))]
+        if (not isinstance(boxes,dict) or not boxes or len(boxes)!=len(expected)
+                or set(boxes)!={get(t,5) for t in expected}):
             raise ValueError('incomplete native MTEXT set')
+        for t in expected:
+            rect=boxes[get(t,5)]
+            if not isinstance(rect,list) or len(rect)!=4 or not all(
+                    type(v) in (float,int) and math.isfinite(v) for v in rect):
+                raise ValueError('invalid native text bounds')
+            x0,y0,x1,y1=rect
+            if not (x0<x1 and y0<y1):
+                raise ValueError('invalid native text bounds')
+            if not box(*rect).buffer(.05).covers(Point(xy(t))):
+                raise ValueError('native bounds disagree with insertion point')
     assembly=bool(bom is not None and any(prof.entity_has_role(e,'balloon',layer_table=ltab) for e in ents))
     if not prof.match_drawing_no(code) or (prof.is_default_gb_skill and re.search(r'(?:^|-)A\d+$',code) and not assembly):
         raise ValueError('unrecognized drawing number or missing assembly evidence')
@@ -194,13 +208,19 @@ def recognize(path, *, need_pdf=True, native=None, parsed_blocks=None, profile=N
     icon_circles=Counter(xy(e['tags']) for e in ents if e['kind']=='CIRCLE'
                          and prof.entity_has_role(e,'frame_thin',layer_table=ltab) and title.contains(Point(xy(e['tags']))))
 
-    def add(key,role,geom,owner=None,content=''):
+    circles=[(xy(e["tags"]),float(get(e["tags"],40))) for e in ents
+             if e["kind"]=="CIRCLE" and prof.entity_has_role(e,"contour",layer_table=ltab)
+             and not int(get(e["tags"],60,0)) and not int(get(e["tags"],67,0))]
+
+    def add(key,role,geom,owner=None,content='',diameter=None):
         if geom is None or geom.is_empty or not geom.is_valid:
             missing['invalid_'+role]+=1
             return
         item=dict(id=key,kind=role,geom=geom)
         if owner:
             item['owner']=owner
+        if diameter is not None:
+            item["diameter"]=diameter
         objs.append(item)
         if content:
             labels[key]=content[:48]
@@ -226,12 +246,7 @@ def recognize(path, *, need_pdf=True, native=None, parsed_blocks=None, profile=N
                 counts['table_labels']+=1
                 table_text.append(h)
             if kind=='MTEXT' and h in boxes:
-                x0,y0,x1,y1=boxes[h]
-                if not (all(math.isfinite(v) for v in boxes[h]) and x0<x1 and y0<y1):
-                    raise ValueError('invalid native text bounds')
-                geom=box(x0,y0,x1,y1)
-                if not geom.buffer(.05).covers(Point(xy(t))):
-                    raise ValueError('native bounds disagree with insertion point')
+                geom=box(*boxes[h])
             else:
                 geom=envelope(t,kind=kind)
             add(h,'text',geom,content=label(t))
@@ -248,11 +263,27 @@ def recognize(path, *, need_pdf=True, native=None, parsed_blocks=None, profile=N
                     add(name,'text',envelope(st),h,label(st))
                 elif part['kind']=='LINE':
                     g=curve('LINE',st)
+                    dim_type=int(get(t,70,0)) & 15
                     angle=math.radians(float(get(t,50,0)))
+                    if dim_type in (1,3,4):
+                        first,second=(13,14) if dim_type==1 else (10,15)
+                        if all(get(t,k)!='' for k in (first,second,first+10,second+10)):
+                            a0,b0=xy(t,first),xy(t,second)
+                            if math.dist(a0,b0)<1e-7:
+                                missing["dimension_direction"]+=1
+                            angle=math.atan2(b0[1]-a0[1],b0[0]-a0[0])
+                        else:
+                            missing["dimension_direction"]+=1
                     (x,y),(u,v)=g.coords
                     axial=abs((u-x)*math.sin(angle)-(v-y)*math.cos(angle))<1e-5
                     # Extensions may legitimately cross. Keep them for text intrusion tests.
-                    add(name,'rail' if axial else 'outline',g,h)
+                    diameter=None
+                    if axial and dim_type==3 and all(get(t,k)!='' for k in (10,20,15,25)):
+                        mid=tuple((p+q)/2 for p,q in zip(a0,b0))
+                        rad=math.dist(a0,b0)/2
+                        if any(math.dist(mid,c)<1e-5 and abs(rad-r)<1e-5 for c,r in circles):
+                            diameter=(mid,rad)
+                    add(name,'rail' if axial else 'outline',g,h,diameter=diameter)
                     counts['rail_lines' if axial else 'extension_lines']+=1
                 elif part['kind']=='ARC':
                     add(name,'rail',curve('ARC',st),h)
@@ -328,6 +359,16 @@ def inspect_sheet(path, *, layout=False, native=None, parsed_blocks=None, profil
     for hit in conflicts(objects,meta['frame']):
         if hit['rule']=='ZONE' and (hit['a'] in table_text or hit['b'] in table_text):
             continue  # table fields occupy their own template; text vs text still checked
+        if hit["rule"]=="CROSS":
+            left,right=by_id[hit["a"]],by_id[hit["b"]]
+            if "diameter" in left and "diameter" in right:
+                (c1,r1),(c2,r2)=left["diameter"],right["diameter"]
+                contact=left["geom"].intersection(right["geom"])
+                # Two distinct, verified concentric diameter rails must meet at
+                # the common centre. Never exempt overlap or off-centre hits.
+                if (abs(r1-r2)>1e-5 and math.dist(c1,c2)<1e-5 and contact.geom_type=="Point"
+                        and contact.distance(Point(c1))<1e-5):
+                    continue
         issues.append(hit)
     inner=[(z['id'],z['geom'].buffer(-.15)) for z in zones]
     outer=frame.buffer(1e-5)

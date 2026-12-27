@@ -35,7 +35,7 @@ from shapely.geometry import LineString, Point, Polygon
 from shapely.ops import linemerge, unary_union
 
 from _common import require, sha
-import step_views as sv
+import ocp_core as sv
 
 VIEW_FRAMES: dict[str, tuple[tuple[int, int, int], tuple[int, int, int], tuple[int, int, int]]] = {
     "front": ((0, -1, 0), (1, 0, 0), (0, 0, 1)),
@@ -64,12 +64,14 @@ def _circle_or_arc_2d(curve, a: float, b: float) -> dict[str, Any] | None:
     nz = abs(circ.Axis().Direction().Z())
     if nz < 1.0 - 1e-5:
         return None
-    cx, cy = round(circ.Location().X(), 6), round(circ.Location().Y(), 6)
+    cx, cy = circ.Location().X(), circ.Location().Y()
     r = round(circ.Radius(), 6)
     if r <= 1e-6:
         return None
     span_rad = abs(b - a)
-    if abs(span_rad - math.tau) <= 1e-4:
+    if span_rad <= 1e-12:
+        return None
+    if abs(span_rad - math.tau) <= 1e-10:
         return {"kind": "circle", "center": [cx, cy], "radius": r, "diameter": round(2.0 * r, 6)}
     p0 = curve.Value(a).Coord()[:2]
     pm = curve.Value(0.5 * (a + b)).Coord()[:2]
@@ -80,16 +82,18 @@ def _circle_or_arc_2d(curve, a: float, b: float) -> dict[str, Any] | None:
     # Choose CCW start -> end so midpoint lies inside the CCW sweep
     ccw_span = (a1 - a0) % 360.0
     ccw_mid = (am - a0) % 360.0
-    if ccw_mid <= ccw_span + 0.5:
+    if ccw_mid <= ccw_span + 1e-9:
         start_deg, end_deg = a0, a1
     else:
         start_deg, end_deg = a1, a0
+    if round(start_deg, 10) % 360 == round(end_deg, 10) % 360:
+        return None
     return {
         "kind": "arc",
         "center": [cx, cy],
         "radius": r,
-        "start_deg": round(start_deg, 5),
-        "end_deg": round(end_deg, 5),
+        "start_deg": round(start_deg, 10),
+        "end_deg": round(end_deg, 10),
     }
 
 
@@ -97,22 +101,24 @@ def _merge_arcs_to_circles(prims: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Merge contiguous coaxial arcs of equal (center, radius) into clean arcs or full circles."""
     out: list[dict[str, Any]] = []
     arc_buckets: dict[tuple[float, float, float], list[tuple[float, float]]] = defaultdict(list)
+    fragments = defaultdict(int)
     seen_circles: set[tuple[float, float, float]] = set()
     for p in prims:
         if p["kind"] == "circle":
-            key = (round(p["center"][0], 4), round(p["center"][1], 4), round(p["radius"], 4))
+            key = (round(p["center"][0], 6), round(p["center"][1], 6), round(p["radius"], 6))
             if key not in seen_circles:
                 seen_circles.add(key)
                 out.append(p)
         elif p["kind"] == "arc":
-            key = (round(p["center"][0], 4), round(p["center"][1], 4), round(p["radius"], 4))
+            key = (round(p["center"][0], 6), round(p["center"][1], 6), round(p["radius"], 6))
             s = p["start_deg"] % 360.0
             e = p["end_deg"] % 360.0
             if p["end_deg"] == p["start_deg"]:
                 continue
+            fragments[key] += 1
             if e <= s:
                 arc_buckets[key].append((s, 360.0))
-                if e > 1e-4:
+                if e > 0:
                     arc_buckets[key].append((0.0, e))
             else:
                 arc_buckets[key].append((s, e))
@@ -122,19 +128,23 @@ def _merge_arcs_to_circles(prims: list[dict[str, Any]]) -> list[dict[str, Any]]:
     for (cx, cy, r), ivs in sorted(arc_buckets.items()):
         if (cx, cy, r) in seen_circles:
             continue
+        require(math.isfinite(r) and r > 0, "invalid projected arc radius")
+        # Join neighbouring fragments within one legacy angular quantum,
+        # additionally bounded by 10 nm in model space. Do not close a lone arc.
+        tol = min(.00001001, math.degrees(.00001/r)) if fragments[(cx, cy, r)] > 1 else 1e-10
         merged: list[list[float]] = []
         for lo, hi in sorted(ivs):
-            if not merged or lo > merged[-1][1] + 0.05:
+            if not merged or lo > merged[-1][1] + tol:
                 merged.append([lo, hi])
             else:
                 merged[-1][1] = max(merged[-1][1], hi)
-        if len(merged) > 1 and merged[0][0] <= 0.05 and merged[-1][1] >= 359.95:
+        if len(merged) > 1 and merged[0][0]+360-merged[-1][1] <= tol:
             lo_wrap = merged[-1][0]
             hi_wrap = merged[0][1]
             merged = merged[1:-1]
             merged.append([lo_wrap, hi_wrap + 360.0])
         total_sweep = sum(hi - lo for lo, hi in merged)
-        if total_sweep >= 359.8:
+        if len(merged) == 1 and total_sweep >= 360-tol:
             out.append({"kind": "circle", "center": [cx, cy], "radius": r, "diameter": round(2.0 * r, 6)})
         else:
             for lo, hi in merged:
@@ -143,14 +153,14 @@ def _merge_arcs_to_circles(prims: list[dict[str, Any]]) -> list[dict[str, Any]]:
                         "kind": "arc",
                         "center": [cx, cy],
                         "radius": r,
-                        "start_deg": round(lo % 360.0, 5),
-                        "end_deg": round(hi % 360.0, 5),
+                        "start_deg": round(lo % 360.0, 10),
+                        "end_deg": round(hi % 360.0, 10),
                     }
                 )
     return out
 
 
-def _extract_primitives(compounds, chord: float) -> tuple[list[dict[str, Any]], list[LineString]]:
+def _extract_primitives(compounds, chord: float, analytic=None) -> tuple[list[dict[str, Any]], list[LineString]]:
     prims: list[dict[str, Any]] = []
     shapes: list[LineString] = []
     seen_lines: set[tuple[tuple[float, float], tuple[float, float]]] = set()
@@ -177,6 +187,8 @@ def _extract_primitives(compounds, chord: float) -> tuple[list[dict[str, Any]], 
                         pts = [tuple(round(v, 6) for v in samp.Value(i).Coord()[:2]) for i in range(1, samp.NbPoints() + 1)]
                         if len(set(pts)) > 1:
                             shapes.append(LineString(pts))
+                            if analytic is not None:
+                                analytic.append((ca, shapes[-1]))
                     continue
             samp = GCPnts_QuasiUniformDeflection(curve, chord, a, b)
             require(samp.IsDone() and 2 <= samp.NbPoints() <= 50000, "curve discretization failed")
@@ -200,15 +212,20 @@ def _extract_primitives(compounds, chord: float) -> tuple[list[dict[str, Any]], 
     return _merge_arcs_to_circles(prims), shapes
 
 
-def _trim_hidden(hidden_prims: list[dict[str, Any]], hidden_shapes: list[LineString], vis_shapes: list[LineString], tol: float) -> list[dict[str, Any]]:
+def _trim_hidden(hidden_prims: list[dict[str, Any]], hidden_shapes: list[LineString], vis_shapes: list[LineString], tol: float, analytic=()) -> list[dict[str, Any]]:
     if not hidden_shapes:
         return []
     if not vis_shapes:
         return hidden_prims
     vis_mask = unary_union(vis_shapes).buffer(max(tol * 2.0, 0.005), quad_segs=2)
-    merged_hid = unary_union(hidden_shapes).difference(vis_mask)
+    # Retain exact circles and arcs only where the visible mask cannot
+    # affect them. Masked curves still use the certified chord tolerance.
+    clear = {id(line): prim for prim, line in analytic if line.disjoint(vis_mask)}
+    result = _merge_arcs_to_circles(list(clear.values()))
+    remaining = [line for line in hidden_shapes if id(line) not in clear]
+    merged_hid = unary_union(remaining).difference(vis_mask)
     if merged_hid.is_empty:
-        return []
+        return result
     if merged_hid.geom_type == "MultiLineString":
         merged_hid = linemerge(merged_hid)
     out: list[dict[str, Any]] = []
@@ -220,7 +237,7 @@ def _trim_hidden(hidden_prims: list[dict[str, Any]], hidden_shapes: list[LineStr
             out.append({"kind": "line", "p1": coords[0], "p2": coords[1]})
         elif len(coords) > 2:
             out.append({"kind": "polyline", "points": coords})
-    return out
+    return result + out
 
 
 def _wire_to_2d_ring(wire, face, right, up, chord: float) -> list[tuple[float, float]]:
@@ -365,6 +382,42 @@ def _section_loops(body, kept, discarded, origin, normal, right, up, chord: floa
     }
 
 
+def manual_hatch_plan(view, ribs, *, confirmed=False):
+    """Create a separate longitudinal-rib hatch plan in this view's local mm.
+
+    Caller confirms both the rib identity and the cutting direction. Never
+    rewrite model contours or use this plan as evidence of material removal.
+    """
+    section = view.get("section")
+    require(confirmed is True and section and ribs and isinstance(ribs, (list, tuple)),
+            "confirmed longitudinal ribs and section required")
+    material = unary_union([Polygon(r["outer"], r["holes"]) for r in section["regions"]])
+    require(material.is_valid and not material.is_empty, "invalid material")
+    excludes = []
+    for loop in ribs:
+        require(isinstance(loop, (list, tuple)) and len(loop) >= 3 and all(
+            isinstance(p, (list, tuple)) and len(p) == 2 and all(
+                type(v) in (float, int) and math.isfinite(v) for v in p) for p in loop),
+            "expected finite rib points in view mm")
+        poly = Polygon(loop)
+        require(poly.is_valid and poly.area > 1e-5 and material.covers(poly),
+                "invalid rib or outside material")
+        require(all(poly.intersection(prev).area == 0 for prev in excludes),
+                "overlapping rib boundaries")
+        excludes.append(poly)
+    remaining = material.difference(unary_union(excludes))
+    require(remaining.is_valid and remaining.area > 1e-5, "empty or invalid hatch")
+    regions = [dict(outer=[list(p) for p in poly.exterior.coords[:-1]],
+                    holes=[[list(p) for p in ring.coords[:-1]] for ring in poly.interiors],
+                    area_mm2=poly.area) for poly in _iter_polygons(remaining)]
+    require(abs(sum(r["area_mm2"] for r in regions) - remaining.area) < 1e-8,
+            "unresolved hatch fragments")
+    return dict(scope="MANUAL_HATCH_ONLY", sha256=view["sha256"], view=view["view"],
+                cut_at_mm=section["cut_at_mm"], material_area_mm2=material.area,
+                hatch_area_mm2=remaining.area, regions=regions,
+                excluded=[list(map(list, poly.exterior.coords[:-1])) for poly in excludes])
+
+
 def extract_view(
     path: Path | str,
     orientation: str,
@@ -423,9 +476,10 @@ def extract_view(
 
     vis_c, hid_c, out_v, out_h = sv.project(target_body, (0, 0, 0), normal, right)
     vis_prims, vis_shapes = _extract_primitives((vis_c, out_v), chord)
-    hid_prims_raw, hid_shapes = _extract_primitives((hid_c, out_h), chord)
+    analytic = []
+    hid_prims_raw, hid_shapes = _extract_primitives((hid_c, out_h), chord, analytic)
     require(vis_shapes, "empty HLR projection")
-    hid_prims = _trim_hidden(hid_prims_raw, hid_shapes, vis_shapes, chord) if trim_hidden else hid_prims_raw
+    hid_prims = _trim_hidden(hid_prims_raw, hid_shapes, vis_shapes, chord, analytic) if trim_hidden else hid_prims_raw
 
     vb = unary_union(vis_shapes).bounds
     vis_counts: dict[str, int] = defaultdict(int)

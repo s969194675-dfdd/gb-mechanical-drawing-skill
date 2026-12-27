@@ -3,10 +3,10 @@
 中文 | [English](README_EN.md) | [更新日志](CHANGELOG.md)
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/Version-v8.1.1-informational.svg)](pyproject.toml)
+[![Version](https://img.shields.io/badge/Version-v8.2.0-informational.svg)](pyproject.toml)
 [![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3776AB.svg)](pyproject.toml)
 [![Platforms](https://img.shields.io/badge/Platforms-macOS%20%C2%B7%20Linux%20%C2%B7%20Windows-lightgrey.svg)](pyproject.toml)
-[![Offline Regressions](https://img.shields.io/badge/Regressions-21%2F21%20groups%20(473%20tests)-brightgreen.svg)](scripts/run_regressions.py)
+[![Offline Regressions](https://img.shields.io/badge/Regressions-22%2F22%20groups%20(515%20tests)-brightgreen.svg)](scripts/run_regressions.py)
 [![CI](https://github.com/s969194675-dfdd/gb-mechanical-drawing-skill/actions/workflows/ci.yml/badge.svg)](https://github.com/s969194675-dfdd/gb-mechanical-drawing-skill/actions/workflows/ci.yml)
 
 **`gb-mechanical-drawing-skill`** 是面向 **GB/T 机械制图** 的开源 **Agent Skill + 确定性 Python 校验工具集**，覆盖「AutoCAD COM 出图 + STEP 三维校验 + 第三方 CAD 中立审图」全链路。核心审图与 21 组回归完全离线，支持 Codex CLI、Claude Code 与 Antigravity。
@@ -84,7 +84,7 @@ Agent 会按 [SKILL.md](SKILL.md) 任务路由自动串联脚本：
 以下用 `bash` 编写（Windows PowerShell 5.1 导出的 UTF-8 BOM 已由 `render_inspection.py` 原生兼容）：
 
 ```bash
-# 1. 离线核心回归（16/16 组，275 项）；启用 OCP 改 --all（21/21 组，473 项）
+# 1. 离线核心回归（17/17 组，307 项）；启用 OCP 改 --all（22/22 组，515 项）
 python -B scripts/run_regressions.py --no-ocp
 
 # 2. 单图只读审图（默认 gb_skill，第三方图用 --profile auto 或 --map <profile.json>）
@@ -102,8 +102,10 @@ python -B scripts/brep_summary.py path/to/part.step && python -B scripts/hlr_dum
 
 ---
 
-## 最新动态（v8.1.1 / v8.1.0 / v8.0.2 / v8.0.1 / v8.0.0）
+## 最新动态（v8.2.0 / v8.1.2 / v8.1.1 / v8.1.0 / v8.0.2 / v8.0.1 / v8.0.0）
 
+- **v8.2.0** 单次审图复用解析结果，补充孔壁射线判定、无遮挡隐藏弧与人工确认的筋板剖面线方案，抽离 21 个绘图宏。
+- **v8.1.2** 补充相交孔连通证据、原生文字回执和 24 个隔离规则变异。
 - **v8.1.1** 核查 DXF 输入、活跃图层、PDF 配准与尺寸真值。补充盲孔终止保护与薄壁剖切复核。
 - **v8.1.0** 合并单图检查，生成可定位的离线 HTML 与 JSON，支持图层草案、人工确认和真实 CAD 样本回放。 [review_sheet.py](references/review_sheet.md)
 - **v8.0.2** 修复阵列超限、块基点与专项审核入口差异。多布局用 `--layout-name` 选页。混合 PDF 按路径分类，低置信度结果须复核。

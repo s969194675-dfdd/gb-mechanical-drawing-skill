@@ -34,7 +34,7 @@ from OCP.TopoDS import TopoDS
 
 from _common import sha
 import bore_probe
-import step_views as sv
+import ocp_core as sv
 
 _SURF_NAMES = {
     GeomAbs_Plane: "plane",
@@ -92,10 +92,10 @@ def _suggest_sheet(size_mm: list[float]) -> dict[str, Any]:
     return {"paper": "A0", "scale": 0.05, "scale_str": "1:20"}
 
 
-def summarize(path: Path | str) -> dict[str, Any]:
+def summarize(path: Path | str, *, snapshot=None) -> dict[str, Any]:
     path = Path(path)
-    digest = sha(path)
-    body = sv.shape(path)
+    digest = sha(path) if snapshot is None else snapshot.digest("step", path)
+    body = sv.shape(path) if snapshot is None else snapshot.body
     b = sv.bounds(body)
     size = [round(b[i + 3] - b[i], 6) for i in range(3)]
 
@@ -240,6 +240,7 @@ def summarize(path: Path | str) -> dict[str, Any]:
         "cylinders": cyls_out,
         "bores": bore_info["bores"],
         "bore_review": bore_info["review"],
+        "bore_connections": bore_info["connections"],
         "standard_views_mm": {
             "front": {"normal": [0, -1, 0], "right": [1, 0, 0], "up": [0, 0, 1], "extent_mm": [w, h]},
             "top": {"normal": [0, 0, 1], "right": [1, 0, 0], "up": [0, 1, 0], "extent_mm": [w, d]},

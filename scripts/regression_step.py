@@ -393,6 +393,25 @@ class TopologyTests(unittest.TestCase):
 
 
 class IntegrityGeometryTests(unittest.TestCase):
+    def test_m22(self):
+        import fitz
+        import visible_edges as ve
+        from shapely.geometry import LineString
+        edge = [LineString([(20, 20), (40, 35)])]
+        with fitz.open() as doc:
+            page = doc.new_page(width=100*ve.PT, height=100*ve.PT)
+            blank = ve.check_view(page, edge, edge, edge)
+            self.assertTrue(blank["ink"]["missed"])
+            self.assertFalse(blank["ok"])
+            page.draw_line((20*ve.PT, 80*ve.PT), (40*ve.PT, 65*ve.PT), width=1.4)
+            self.assertTrue(ve.check_view(page, edge, edge, edge)["ok"])
+
+    def test_m24(self):
+        for length in (92., 99.):
+            # An incomplete measured chain cannot independently disprove the reference.
+            rows = observed(BASE[:1])+[item("ref", "L", "R", length, ref=True)]
+            self.assertEqual("ref" in audit(BASE, rows)["wrong"], length != 92.)
+
     def test_declared_chain_total(self):
         expected = [item(f'e{i}', str(i), str(i+1), 10) for i in range(10)]
         actual = [dict(row, value=10.0095, reference=False) for row in expected]
@@ -436,6 +455,7 @@ class IntegrityGeometryTests(unittest.TestCase):
         result = bore_probe.inspect(BRepAlgoAPI_Cut(BRepAlgoAPI_Cut(box, sealed).Shape(), tool).Shape())
         self.assertFalse(result["bores"])
         self.assertEqual(result["review"][0]["stages"], [[0., 10., 4.]])
+        self.assertEqual(result["review"][0]["evidence"], "WIDE_CAVITY_CANDIDATE")
         # A wider blind relief also has a clear lip, but no way out.
         from OCP.BRepPrimAPI import BRepPrimAPI_MakeCone
         axis = gp_Ax2(gp_Pnt(14, 20, 20), gp_Dir(1, 0, 0))
@@ -445,6 +465,54 @@ class IntegrityGeometryTests(unittest.TestCase):
             result = bore_probe.inspect(blind)
             self.assertFalse(result["bores"])
             self.assertEqual(result["review"][0]["reason"], "unverified axial termination")
+
+    def test_cross_passages_and_blocked_core(self):
+        from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox, BRepPrimAPI_MakeCylinder
+        from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut, BRepAlgoAPI_Fuse
+        from OCP.gp import gp_Ax2, gp_Dir, gp_Pnt
+        import bore_probe
+        for d in (0, 31):
+            box = BRepPrimAPI_MakeBox(gp_Pnt(d-30, -30, -30), 60, 60, 60).Shape()
+            for axis, radius in enumerate((6, 8, 10)):
+                coord = [d, 0, 0]
+                coord[axis] -= 31
+                unit = [0, 0, 0]
+                unit[axis] = 1
+                cylinder = BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(*coord), gp_Dir(*unit)), radius, 62).Shape()
+                box = BRepAlgoAPI_Cut(box, cylinder).Shape()
+            result = bore_probe.inspect(box)
+            actual = sorted((b["axis"], b["offset"], b["diameter_mm"], b["kind"],
+                             b["stage_details"][0]["length_mm"]) for b in result["bores"])
+            self.assertEqual(actual, [("X", [0, 0], 12, "through", 60),
+                                      ("Y", [d, 0], 16, "through", 60),
+                                      ("Z", [d, 0], 20, "through", 60)])
+            web = BRepPrimAPI_MakeBox(gp_Pnt(d+3, -29, -29), .1, 58, 58).Shape()
+            blocked = bore_probe.inspect(BRepAlgoAPI_Fuse(box, web).Shape())
+            self.assertFalse(any(b["axis"] == "X" and b["kind"] == "through" for b in blocked["bores"]))
+
+    def test_small_arc_gap(self):
+        from hlr_dump import _merge_arcs_to_circles
+        def shape(end):
+            return _merge_arcs_to_circles([dict(kind="arc", center=[10, 20], radius=100,
+                                                start_deg=0, end_deg=end)])
+        self.assertEqual(shape(0), [])
+        self.assertEqual(shape(360)[0]["kind"], "circle")
+        self.assertEqual(shape(359.99)[0]["kind"], "arc")
+        from hlr_dump import _circle_or_arc_2d
+        from OCP.gp import gp_Ax2, gp_Pnt, gp_Dir
+        from OCP.Geom import Geom_Circle
+        from OCP.GeomAdaptor import GeomAdaptor_Curve
+        curve = GeomAdaptor_Curve(Geom_Circle(gp_Ax2(gp_Pnt(), gp_Dir(0, 0, 1)), 10))
+        near = _circle_or_arc_2d(curve, 0, math.tau-1e-8)
+        self.assertEqual(_merge_arcs_to_circles([near])[0]["kind"], "arc")
+        arcs = [dict(near, start_deg=s, end_deg=e) for s,e in [(0,123.45678),(123.45679,360)]]
+        self.assertEqual(_merge_arcs_to_circles(arcs)[0]["kind"], "circle")
+        for radius, expected in ((.00004, "circle"), (10., "circle"), (100., "arc")):
+            for rotation in (0., 90., 180.):
+                pieces = [dict(near, radius=radius, start_deg=s+rotation, end_deg=e+rotation)
+                          for s, e in [(.000005, 180.), (180., 359.999996)]]
+                merged = _merge_arcs_to_circles(pieces)
+                self.assertEqual([(x["kind"], x["radius"]) for x in merged], [(expected, radius)])
 
     def test_chord_clearance(self):
         import hlr_dump
@@ -510,6 +578,106 @@ class IntegrityGeometryTests(unittest.TestCase):
             self.assertEqual([r['holes'] for r in cut['regions']], [[]])
             with self.assertRaises(ValueError):
                 hlr_dump.extract_view(path, 'front', cut_at=3)
+
+
+class GeometryContractTests(unittest.TestCase):
+    def test_invalid_arc_radius(self):
+        from hlr_dump import _merge_arcs_to_circles
+        for radius in (0., -1., float("nan"), 4e-7):
+            with self.assertRaises(ValueError):
+                _merge_arcs_to_circles([dict(kind="arc", center=[0, 0], radius=radius,
+                                             start_deg=0, end_deg=45)])
+
+    def test_hidden_arc_mask(self):
+        from shapely.geometry import LineString
+        from hlr_dump import _trim_hidden
+        line = LineString([(1, 0), (.6, .8), (0, 1)])
+        arc = dict(kind="arc", center=[0, 0], radius=1, start_deg=0, end_deg=90)
+        def trim(mask):
+            return _trim_hidden([arc], [line], [mask], .002, [(arc, line)])
+        self.assertEqual(trim(LineString([(2, 0), (2, 1)])), [arc])
+        self.assertEqual(trim(line), [])
+        cut = trim(LineString([(.5, 0), (.5, 1)]))
+        self.assertEqual(len(cut), 2)
+        self.assertFalse(any(p["kind"] in ("circle", "arc") for p in cut))
+
+    def test_manual_longitudinal_rib(self):
+        from hlr_dump import manual_hatch_plan
+        section = dict(cut_at_mm=0, regions=[dict(outer=[[0,0],[10,0],[10,10],[0,10]],
+                                                 holes=[[[4,4],[4,6],[6,6],[6,4]]])])
+        view = dict(view="front", sha256="a"*64, section=section)
+        rib = [[0,0],[3,0],[3,10],[0,10]]
+        plan = manual_hatch_plan(view, [rib], confirmed=True)
+        self.assertEqual((plan["material_area_mm2"], plan["hatch_area_mm2"]), (96,66))
+        self.assertEqual(len(plan["regions"][0]["holes"]), 1)
+        self.assertEqual(section["regions"][0]["outer"][0], [0,0])
+        for ribs, confirmed in (([rib], False), ([rib, rib], True),
+                                ([[[0,0],[10,0],[5,6]]], True), ([[[0,0],[12,0],[2,2]]], True)):
+            with self.assertRaises(ValueError):
+                manual_hatch_plan(view, ribs, confirmed=confirmed)
+
+        plan = manual_hatch_plan(view, [rib, [[7,0],[8,0],[8,10],[7,10]]], confirmed=True)
+        self.assertEqual((len(plan["regions"]), plan["hatch_area_mm2"]), (2,56))
+        for bad in (1, "true"):
+            with self.assertRaises(ValueError):
+                manual_hatch_plan(view, [rib], confirmed=bad)
+        for x in (True, float("nan")):
+            with self.assertRaises(ValueError):
+                manual_hatch_plan(view, [[[0,0],[x,0],[1,1]]], confirmed=True)
+        with self.assertRaises(ValueError):
+            manual_hatch_plan(dict(view, section=dict(cut_at_mm=0, regions=[dict(outer=rib, holes=[])])),
+                              [rib], confirmed=True)
+
+    def test_snapshot_projection_binding(self):
+        from sheet_snapshot import SheetSnapshot
+        from visible_edges import inspect_projection
+        from pathlib import Path
+        from unittest.mock import patch
+        files = {k: Path(k) for k in ("step", "dxf", "pdf")}
+        snapshot = SheetSnapshot(files, dict.fromkeys(files, "digest"), None, None, {})
+        with patch("ocp_core.shape") as read:
+            for model, drawing in (("other", "dxf"), ("step", "other")):
+                with self.assertRaisesRegex(ValueError, "wrong snapshot"):
+                    inspect_projection(model, drawing, "top", (0,0), 1, snapshot=snapshot)
+            read.assert_not_called()
+
+    def test_real_bore_rays(self):
+        from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox, BRepPrimAPI_MakeCylinder
+        from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut
+        from OCP.gp import gp_Pnt, gp_Ax2, gp_Dir
+        from unittest.mock import patch
+        import bore_probe
+        block = BRepPrimAPI_MakeBox(20.,20.,10.).Shape()
+        ax = gp_Ax2(gp_Pnt(10,10,-1), gp_Dir(0,0,1))
+        solid = BRepAlgoAPI_Cut(block, BRepPrimAPI_MakeCylinder(ax, 3., 12.).Shape()).Shape()
+        with patch.object(bore_probe, "_intervals", wraps=bore_probe._intervals) as rays:
+            result = bore_probe.inspect(solid)
+            self.assertGreater(rays.call_count, 0)
+        self.assertEqual([r["kind"] for r in result["bores"]], ["through"])
+        for fallback in (None, [0.002, 5., 5.01, 9.998]):
+            with patch.object(bore_probe, "_intervals", return_value=fallback):
+                self.assertEqual(bore_probe.inspect(solid), result)
+
+    def test_ray_fallback(self):
+        from bore_probe import _intervals
+        from OCP.IntCurveSurface import IntCurveSurface_In, IntCurveSurface_Out
+        from OCP.TopAbs import TopAbs_IN
+        from unittest.mock import Mock
+        ray = Mock()
+        ray.IsDone.return_value = True
+        ray.NbPnt.return_value = 2
+        ray.State.return_value = TopAbs_IN
+        ray.WParameter.side_effect = lambda i: i
+        ray.Transition.side_effect = lambda i: (IntCurveSurface_In, IntCurveSurface_Out)[i-1]
+        def read():
+            return _intervals(ray, 2, [0,0,0], [0,0,0,1,1,1])
+        self.assertEqual(read(), [0,1])
+        ray.Transition.side_effect = lambda i: IntCurveSurface_In
+        self.assertIsNone(read())
+        ray.NbPnt.return_value = 1
+        self.assertIsNone(read())
+        ray.Perform.side_effect = RuntimeError("failed")
+        self.assertIsNone(read())
 
 
 if __name__=='__main__':
