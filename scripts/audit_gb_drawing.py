@@ -26,6 +26,9 @@ import re
 from collections import Counter
 from pathlib import Path
 
+import fitz
+from print_coverage import registration
+from dimension_values import override_problem, endpoint_measurement, diameter_text
 from drawing_io import (
     blocks as parse_blocks,
     get_tag as get_tag,
@@ -316,10 +319,11 @@ def _audit_print(ents, expected_paper, issues, mode, pdf_doc, profile: dp.Drawin
     pdf_curve_obstacles: list[
         tuple[tuple[float, float, float, float], list[tuple[tuple[float, float], tuple[float, float]]]]
     ] = []
+    rot = page.rotation_matrix
     for dr in page.get_drawings():
         for it in dr["items"]:
             if it[0] == "l":
-                a_pt, b_pt = it[1], it[2]
+                a_pt, b_pt = it[1] * rot, it[2] * rot
                 pdf_segs.append(
                     (
                         (a_pt.x * pt2mm, (H_pt - a_pt.y) * pt2mm),
@@ -331,7 +335,7 @@ def _audit_print(ents, expected_paper, issues, mode, pdf_doc, profile: dp.Drawin
                 # small curves feed SHX glyph-bbox estimation; large curves are tested as full-curve
                 # obstacles so tessellated micro-chords neither pollute glyph bboxes nor evade
                 # external-crosser checks.
-                cpts = [(q.x * pt2mm, (H_pt - q.y) * pt2mm) for q in it[1:5]]
+                cpts = [(q.x * pt2mm, (H_pt - q.y) * pt2mm) for q in (p * rot for p in it[1:5])]
                 chord = math.hypot(cpts[3][0] - cpts[0][0], cpts[3][1] - cpts[0][1])
                 ctrl_span = max(
                     math.hypot(cpts[1][0] - cpts[0][0], cpts[1][1] - cpts[0][1]),
@@ -346,8 +350,13 @@ def _audit_print(ents, expected_paper, issues, mode, pdf_doc, profile: dp.Drawin
                     pdf_curve_obstacles.append((cbbox, csegs))
                 else:
                     pdf_curve_pts.append((cpts[0], cpts[3]))
+            elif it[0] == "qu":
+                q = it[1]
+                corners = [p * rot for p in (q.ul, q.ur, q.lr, q.ll)]
+                mm = [(p.x*pt2mm, (H_pt-p.y)*pt2mm) for p in corners]
+                pdf_segs.extend(zip(mm, mm[1:] + mm[:1]))
             elif it[0] == "re":
-                rr = it[1]
+                rr = it[1] * rot
                 rpts = [
                     (rr.x0 * pt2mm, (H_pt - rr.y0) * pt2mm),
                     (rr.x1 * pt2mm, (H_pt - rr.y0) * pt2mm),
@@ -382,7 +391,7 @@ def _audit_print(ents, expected_paper, issues, mode, pdf_doc, profile: dp.Drawin
 
     pdf_digit_spans = []
     pdf_text_items_audited = 0
-    seen_pdf_boxes: list[tuple[float, float]] = []
+    seen_pdf_boxes = set()
     pdf_occlusion_hits: list[tuple[str, float, float]] = []
 
     def _audit_pdf_span(
@@ -403,9 +412,10 @@ def _audit_print(ents, expected_paper, issues, mode, pdf_doc, profile: dp.Drawin
         if _in_excluded_zone(sx0, sy0, sx1, sy1):
             return
         cx, cy = 0.5 * (sx0 + sx1), 0.5 * (sy0 + sy1)
-        if any(abs(cx - px) < 1.2 and abs(cy - py) < 1.2 for px, py in seen_pdf_boxes):
+        signature = (stxt, round(cx, 2), round(cy, 2), round(sx1-sx0, 2), round(sy1-sy0, 2))
+        if signature in seen_pdf_boxes:
             return
-        seen_pdf_boxes.append((cx, cy))
+        seen_pdf_boxes.add(signature)
         pdf_text_items_audited += 1
         if is_digit_span:
             pdf_digit_spans.append((stxt, sx0, sy0, sx1, sy1))
@@ -497,13 +507,15 @@ def _audit_print(ents, expected_paper, issues, mode, pdf_doc, profile: dp.Drawin
             is_oblique = abs(ldir[0]) > 0.08 and abs(ldir[1]) > 0.08
             for sp in ln["spans"]:
                 stxt = sp["text"].strip()
-                sx0, sy0 = sp["bbox"][0] * pt2mm, (H_pt - sp["bbox"][3]) * pt2mm
-                sx1, sy1 = sp["bbox"][2] * pt2mm, (H_pt - sp["bbox"][1]) * pt2mm
+                box = fitz.Rect(sp["bbox"]) * rot
+                sx0, sy0 = box.x0 * pt2mm, (H_pt - box.y1) * pt2mm
+                sx1, sy1 = box.x1 * pt2mm, (H_pt - box.y0) * pt2mm
                 obb_info = None
                 if is_oblique:
-                    ox = sp["origin"][0] * pt2mm
-                    oy = (H_pt - sp["origin"][1]) * pt2mm
-                    ux, uy = ldir[0], -ldir[1]
+                    origin = fitz.Point(sp["origin"]) * rot
+                    ox, oy = origin.x * pt2mm, (H_pt - origin.y) * pt2mm
+                    direction = fitz.Point(ldir) * rot - fitz.Point(0, 0) * rot
+                    ux, uy = direction.x, -direction.y
                     ul = math.hypot(ux, uy) or 1.0
                     ux, uy = ux / ul, uy / ul
                     vx, vy = -uy, ux
@@ -533,7 +545,7 @@ def _audit_print(ents, expected_paper, issues, mode, pdf_doc, profile: dp.Drawin
         stxt = str((annot.info or {}).get("content", "")).strip()
         if not stxt:
             continue
-        ar = annot.rect
+        ar = annot.rect * rot
         ax0, ay0 = ar.x0 * pt2mm, (H_pt - ar.y1) * pt2mm
         ax1, ay1 = ar.x1 * pt2mm, (H_pt - ar.y0) * pt2mm
         aw, ah = ax1 - ax0, ay1 - ay0
@@ -706,6 +718,7 @@ def _check_contour_ends(
     thick_poly_segs,
     thin_break_segs,
     contour_label: str = "01_粗实线_轮廓",
+    clipped_ends=(),
 ):
     # Topology Check 1: Dangling thick-outline endpoints / protruding contour stubs on 01_粗实线_轮廓 (LINE + open LWPOLYLINE)
     def _min_contour_dist(
@@ -751,7 +764,9 @@ def _check_contour_ends(
     for idx, (pa, pb) in enumerate(thick_lines):
         if math.hypot(pb[0] - pa[0], pb[1] - pa[1]) <= 6.5:
             continue
-        for ep in (pa, pb):
+        for end, ep in enumerate((pa, pb)):
+            if (idx, end) in clipped_ends:
+                continue
             min_d = _min_contour_dist(ep, skip_line_idx=idx)
             if min_d > 0.25:
                 issues.append(
@@ -927,6 +942,19 @@ def _check_view_alignment(issues, thick_bboxes):
                         issues.append(
                             f"Projection alignment error (宽相等): Top depth ({top_depth:.2f} mm) vs Left width ({left_depth:.2f} mm) differ by {d_depth:.2f} mm!"
                         )
+    # Do not silently drop one axis of an otherwise matching three-view L.
+    if len(views) == 3 and len(proj_checks) < 3:
+        for front in views:
+            for top in views:
+                if top[3] >= front[1] or max(abs(top[i]-front[i]) for i in (0, 2)) > .3:
+                    continue
+                side = next(box for box in views if box not in (front, top))
+                if side[0] <= front[2]:
+                    continue
+                delta = [abs(front[i]-side[i]) for i in (1, 3)]
+                depth = abs((top[3]-top[1]) - (side[2]-side[0]))
+                if min(delta) <= .3 and max(delta) >= 5 and depth > .3:
+                    issues.append("PROJECTION_UNVERIFIED: inconsistent three-view extents; check detail scale")
     return views, proj_checks
 
 
@@ -1247,7 +1275,9 @@ def _audit_entities(
         unclassified_strokes,
     ) = page
     # 2. Layers & strict 2:1 lineweights
-    layers = {}
+    unmapped = Counter()
+    nonprinting = set()
+    layers = dp.parse_layer_table(tables)
     for obj in tables["LAYER"]:
         t = obj["tags"]
         nm = get_tag(t, 2, "")
@@ -1257,7 +1287,7 @@ def _audit_entities(
             issues.append(f"Malformed LAYER lineweight (group 370) on '{nm}': {raw_lw!r}")
             lw = -3
         lt = get_tag(t, 6, "")
-        layers[nm] = {"lw": lw, "ltype": lt}
+        layers.setdefault(nm, {}).update(lw=lw, ltype=lt)
 
     layer_counts = Counter()
     layer0_kinds = Counter()
@@ -1321,6 +1351,7 @@ def _audit_entities(
     bom_items: set[int] = set()
     bom_has_material_col = False
     tb_bom_invasions: list[tuple] = []
+    clipped_ends = set()
     thick_lines: list[tuple[tuple[float, float], tuple[float, float]]] = []
     thick_poly_segs: list[tuple[tuple[float, float], tuple[float, float]]] = []
     thick_open_poly_ends: list[tuple[tuple[float, float], int]] = []
@@ -1362,6 +1393,7 @@ def _audit_entities(
             and lw not in profile.allowed_lineweights
             and not profile.is_paper_edge_layer(ly)
             and not profile.is_exempt_layer(ly)
+            and ly.casefold() != "defpoints"
         ):
             bad_lw_layers.add((ly, lw))
 
@@ -1444,6 +1476,13 @@ def _audit_entities(
                 continue
             txt_vals = (tx, ty, th)
 
+        exempt = (profile.is_exempt_layer(ly) or ly.casefold() == "defpoints") and ly not in profile.mixed_layers
+        if k not in {"POINT", "SEQEND", "VIEWPORT", "ATTDEF"}:
+            if not layers.get(ly, {}).get("printable", True):
+                if profile.entity_has_role(e, "contour", layer_table=layers):
+                    nonprinting.add(ly)
+            elif not exempt and not profile.entity_roles(e, layer_table=layers) and not profile.is_paper_edge_layer(ly):
+                unmapped[ly] += 1
         is_contour = profile.entity_has_role(e, "contour", layer_table=layers)
         is_thin = profile.entity_has_role(e, "thin", layer_table=layers)
         is_hidden = profile.entity_has_role(e, "hidden", layer_table=layers)
@@ -1472,7 +1511,7 @@ def _audit_entities(
             and abs(max(poly_xs) - pw) <= 0.6
             and abs(max(poly_ys) - ph) <= 0.6
         )
-        if not profile.is_frame_entity(e, layer_table=layers) and not profile.is_exempt_layer(ly) and not is_paper_rect:
+        if not profile.is_frame_entity(e, layer_table=layers) and not exempt and not is_paper_rect:
             if line_pts is not None:
                 for px, py in line_pts:
                     if not (inner_x0 <= px <= inner_x1 and inner_y0 <= py <= inner_y1):
@@ -1547,42 +1586,26 @@ def _audit_entities(
             derived = None
             kind_raw = _parse_int(get_tag(t, 70, "0"), 0)
             kind = (kind_raw & 15) if kind_raw is not None else -1
-            if kind in (0, 1) and all(get_tag(t, c) is not None for c in (13, 14, 23, 24)):
-                style = next(
-                    (row["tags"] for row in tables["DIMSTYLE"] if get_tag(row["tags"], 2) == d_sty),
-                    [],
-                )
-                factor = _parse_float(get_tag(style, 144, 1), 1.0)
-                for (gc, var), (gc2, val) in zip(t, t[1:]):
-                    if gc == 1070 and var.strip() == "144" and gc2 == 1040:
-                        factor = _parse_float(val)
-                normals = [_parse_float(get_tag(t, c, 0), 0.0) for c in (210, 220, 33, 34)]
-                p13, p14 = _parse_float(get_tag(t, 13)), _parse_float(get_tag(t, 14))
-                p23, p24 = _parse_float(get_tag(t, 23)), _parse_float(get_tag(t, 24))
-                ang_deg = _parse_float(get_tag(t, 50, 0), 0.0)
-                if (
-                    factor is not None
-                    and factor > 0
-                    and all(v is not None and abs(v) < 1e-9 for v in normals)
-                    and None not in (p13, p14, p23, p24, ang_deg)
-                ):
-                    dx = p14 - p13
-                    dy = p24 - p23
-                    theta = math.radians(ang_deg)
-                    cand_derived = factor * (
-                        math.hypot(dx, dy)
-                        if kind == 1
-                        else abs(dx * math.cos(theta) + dy * math.sin(theta))
-                    )
-                    if math.isfinite(cand_derived):
-                        derived = cand_derived
-                        if meas is None:
-                            meas = derived
+            if kind in (0, 1, 3, 4):
+                source = e.get("measurement_tags", t)
+                style = next((row["tags"] for row in tables["DIMSTYLE"]
+                              if get_tag(row["tags"], 2) == d_sty), [])
+                derived = endpoint_measurement(source, kind, style)
+                if derived is None:
+                    issues.append(f"DIMENSION_GEOMETRY_UNVERIFIED: {get_tag(t, 5)}")
+                elif meas is None:
+                    meas = derived
             if meas is None or not math.isfinite(meas):
                 issues.append(f"Dimension {get_tag(t, 5)} has no cached or recoverable measurement")
                 meas = None
             else:
                 meas = round(meas, 6)
+            if kind == 3:
+                for part in (dxf_blocks or {}).get(get_tag(t, 2), []):
+                    if part["kind"] in ("TEXT", "MTEXT"):
+                        label = diameter_text(get_tag(part["tags"], 1, ""))
+                        if re.search(r"(?:%%c|[∅Ø⌀])\s*(?:%%c|[∅Ø⌀])", label):
+                            issues.append(f"DUPLICATE_DIAMETER_SYMBOL: {get_tag(t, 5)}")
             ovr = get_tag(t, 1, "")
             if "\u2212" in ovr:
                 issues.append(
@@ -1595,12 +1618,16 @@ def _audit_entities(
                     banned_hits.append((pat, ovr[:40]))
             dim_meas_check.append(
                 {
+                    "kind": kind,
                     "meas": meas,
                     "ovr": ovr,
                     "group42": cached is not None,
                     "linear_from_endpoints": round(derived, 6) if derived is not None else None,
                 }
             )
+            problem = override_problem(dim_meas_check[-1])
+            if problem:
+                issues.append(f"{problem}: dimension {get_tag(t, 5)}")
 
         if txt_vals is not None:
             tx, ty, raw_h = txt_vals
@@ -1690,6 +1717,8 @@ def _audit_entities(
         if is_contour:
             if line_pts is not None:
                 pa, pb = line_pts
+                clipped_ends.update((len(thick_lines), i) for i, clipped in
+                                    enumerate(e.get("clipped_ends", ())) if clipped)
                 thick_lines.append((pa, pb))
             elif poly_xs is not None:
                 flg = _parse_int(get_tag(t, 70, "0"), 0) or 0
@@ -1897,7 +1926,7 @@ def _audit_entities(
         thick_open_poly_ends,
         thick_poly_segs,
         thin_break_segs,
-        contour_label=contour_label,
+        contour_label=contour_label, clipped_ends=clipped_ends,
     )
     views, proj_checks = _check_view_alignment(issues, thick_bboxes)
     masks = _check_thread_and_masks(
@@ -1968,6 +1997,10 @@ def _audit_entities(
             f"'{first['text']}' crosses {obs_role} {'/'.join(kinds)} ({len(group)} hit(s)) at ({hx:.1f},{hy:.1f})!"
         )
 
+    if unmapped:
+        issues.append(f"UNMAPPED_ACTIVE_LAYERS: {dict(unmapped)}")
+    if nonprinting:
+        issues.append(f"NONPRINTING_GEOMETRY: {sorted(nonprinting)}")
     norm_sheet = dp.normalize_sheet(ents, profile, mode=eff_mode, layer_table=layers)
     if "contour" in norm_sheet.unaudited_roles and norm_sheet.visible_count > 0:
         issues.append(
@@ -1987,6 +2020,7 @@ def _audit_entities(
         "profile_status": profile.profile_status,
         "pdf_mode": pdf_mode,
         "unclassified_strokes": unclassified_strokes,
+        "unmapped_active_layers": dict(unmapped),
         "unaudited_roles": norm_sheet.unaudited_roles,
         "pdf_mm": [w_mm, h_mm],
         "gb_fs_style": gb_fs_info,
@@ -2038,10 +2072,7 @@ def audit_pair(
     else:
         tables, ents = parse_dxf(dxf_path) if parsed_dxf is None else parsed_dxf
         if dxf_blocks is None and dxf_path.is_file():
-            try:
-                dxf_blocks = parse_blocks(dxf_path)
-            except ValueError:
-                dxf_blocks = {}
+            dxf_blocks = parse_blocks(dxf_path)
         bbases = sn.read_block_bases(dxf_path) if (dxf_path.is_file() and dxf_blocks) else {}
         paper_hint = None if expected_paper == "auto" else expected_paper
         expand_all = profile not in (None, "gb_skill") and not (
@@ -2062,7 +2093,20 @@ def audit_pair(
     with open_pdf(pdf_path, pdf_document) as pdf_doc:
         page = _audit_print(ents, expected_paper, issues, mode, pdf_doc, prof)
 
-    return _audit_entities(
+        # Preserve raw INSERTs for the manifest and BOM checks. Expand only
+        # the already-normalized, simple zero-base blocks for registration.
+        plot_entities = ents
+        if any(e["kind"] == "INSERT" for e in ents):
+            plot_entities = sn.normalize_parsed(
+                tables, ents, dxf_blocks, expand_all_inserts=True,
+                normalize_scaled_frame=False, normalize_paperspace=False,
+            ).checked().entities
+        evidence = (registration(pdf_doc[0], plot_entities, prof, dp.parse_layer_table(tables))
+                    if len(pdf_doc) == 1 else None)
+        if evidence and evidence["rule"]:
+            issues.append(f"{evidence['rule']}: {evidence['ink_hits']}/{evidence['samples']} outline samples")
+
+    result = _audit_entities(
         tables,
         ents,
         dxf_path,
@@ -2074,6 +2118,8 @@ def audit_pair(
         dxf_blocks=dxf_blocks,
         norm_info=norm_dxf.summary() if norm_dxf.normalized else None,
     )
+    result["registration"] = evidence
+    return result
 
 
 def main():
@@ -2121,7 +2167,7 @@ def main():
 
     dxfs = [args.target] if args.target.is_file() else sorted(args.target.glob("*.dxf"))
     masks = _read_json(args.opaque_disks) if args.opaque_disks else {}
-    if args.strict and (not dxfs or set(masks) - {x.stem for x in dxfs}):
+    if not dxfs or (args.strict and set(masks) - {x.stem for x in dxfs}):
         ap.error("Empty DXF set or unmatched opaque disk drawing name")
     results = []
     for dxf in dxfs:
@@ -2170,6 +2216,6 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except sn.NormalizationError as exc:
+    except (ValueError, OSError, RuntimeError) as exc:
         print(json.dumps({"status": "UNVERIFIED", "reason": str(exc)}, ensure_ascii=False))
         raise SystemExit(2)

@@ -6,6 +6,10 @@ import math, argparse, json
 from pathlib import Path
 from shapely.geometry import LineString, Point, box
 from shapely.ops import unary_union, polygonize
+if __name__ == "__main__":
+    from _common import require_ocp_cli
+    require_ocp_cli()
+
 from OCP.BRepAlgoAPI import BRepAlgoAPI_Common
 from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
 from OCP.BRepClass3d import BRepClass3d_SolidClassifier

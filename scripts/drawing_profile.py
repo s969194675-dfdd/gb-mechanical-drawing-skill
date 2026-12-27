@@ -300,6 +300,9 @@ class DrawingProfile:
     is_partial: bool = False
     entity_role_rules: dict[str, Any] | None = None
     inferred_notes: tuple[str, ...] = ()
+    mixed_layers: frozenset[str] = frozenset()
+    pdf_style_roles: frozenset[tuple[str, str]] = frozenset()
+    pdf_style_layers: frozenset[str] = frozenset()
 
     @property
     def is_default_gb_skill(self) -> bool:
@@ -670,7 +673,7 @@ def parse_layer_table(tables: dict[str, Any] | None) -> dict[str, dict[str, Any]
             "lw": lw,
             "ltype": lt,
             "color": col if col is not None else 7,
-            "printable": (col is None or col >= 0) and not (flags & 1) and (plot != 0),
+            "printable": nm.casefold() != "defpoints" and col > 0 and not (flags & 1) and plot == 1,
         }
     return out
 
@@ -1107,7 +1110,20 @@ def infer_auto_profile(
                 return id(e) in paper_rect_handles
 
             def _is_fthick(e, lt):
-                return id(e) in frame_rect_handles
+                if id(e) in frame_rect_handles:
+                    return True
+                # Short centering ticks crossing the frame at sheet midpoints.
+                if e.get("kind") == "LINE" and frame_box and paper_box:
+                    bb = _entity_bbox_fast(e)
+                    if bb:
+                        x, y, X, Y = bb
+                        w, h = paper_box[2:]
+                        l, b, r, top = frame_box
+                        return ((abs(x-w/2) < .1 and abs(X-x) < .1 and Y-y <= 16
+                                 and (y <= b <= Y or y <= top <= Y)) or
+                                (abs(y-h/2) < .1 and abs(Y-y) < .1 and X-x <= 16
+                                 and (x <= l <= X or x <= r <= X)))
+                return False
 
             def _is_fthin(e, lt):
                 if id(e) in paper_rect_handles or id(e) in frame_rect_handles:
@@ -1133,7 +1149,8 @@ def infer_auto_profile(
                     rb = _axis_aligned_rect_from_poly(e.get("tags", ()))
                     if rb is not None and not _in_tb_or_frame_margin(rb):
                         bw, bh = rb[2] - rb[0], rb[3] - rb[1]
-                        return 3.5 <= bh <= 9.0 and 3.5 <= bw <= 40.0
+                        return (_effective_entity_style(e, lt or ltab)[1] <= 30
+                                and 3.5 <= bh <= 9.0 and 3.5 <= bw <= 40.0)
                 return False
 
             def _is_contour(e, lt):
@@ -1141,7 +1158,7 @@ def infer_auto_profile(
                     return False
                 if id(e) in frame_rect_handles or id(e) in paper_rect_handles:
                     return False
-                if _is_fthin(e, lt) or _is_rough(e, lt) or _is_gdt(e, lt):
+                if _is_fthick(e, lt) or _is_fthin(e, lt) or _is_rough(e, lt) or _is_gdt(e, lt):
                     return False
                 lt_c, lw = _effective_entity_style(e, lt or ltab)
                 if lt_c != "continuous":
@@ -1388,12 +1405,27 @@ def infer_auto_profile(
         "pdf_contour_width_mm": pdf_band,
     }
     base_prof = _build_profile(spec, mode="auto_inferred", preset_base=None)
+    # ByEntity applies to pure companion layers too. Constrain PDF fallback to
+    # roles actually observed in the DXF, never to arbitrary renamed OCGs.
+    style_roles = set()
+    if entity_rules:
+        for e in vis_ents:
+            layer = get_tag(e.get("tags", ()), 8, "0") or "0"
+            if (base_prof.roles_of(layer) or layer.casefold() == "defpoints"
+                    or not ltab.get(layer, {}).get("printable", True)):
+                continue
+            for role in ("contour", "thin", "hidden", "hatch"):
+                if entity_rules[role](e, ltab):
+                    style_roles.add((layer, role))
     return DrawingProfile(
         **{
             **base_prof.__dict__,
             "confidence": conf,
             "is_partial": is_partial,
             "entity_role_rules": entity_rules,
+            "mixed_layers": frozenset(mixed_layers) if is_by_entity else frozenset(),
+            "pdf_style_roles": frozenset(style_roles),
+            "pdf_style_layers": frozenset(ly for ly, _ in style_roles),
             "inferred_notes": tuple(notes),
         }
     )
@@ -1528,15 +1560,22 @@ def pdf_inspect_mode(page) -> str:
     return _vector_mode(page.get_drawings())
 
 
+def pdf_uses_layer_mapping(path, profile):
+    """Unknown tags stay on the exact lookup path and match no role."""
+    layer = path.get("layer")
+    return bool(layer) and layer not in profile.pdf_style_layers
+
+
 def pdf_vectors(page, profile):
     paths = page.get_drawings()
     mode = _vector_mode(paths)
-    bands = None if mode == "ocg_layers" else pdf_stroke_width_bands(page, profile, paths=paths)
+    bands = (None if mode == "ocg_layers" and not profile.pdf_style_layers
+             else pdf_stroke_width_bands(page, profile, paths=paths))
     unmatched = 0
     for p in paths:
         if p.get("type") not in ("s", "fs"):
             continue
-        if p.get("layer"):
+        if pdf_uses_layer_mapping(p, profile):
             matched = profile.roles_of(p["layer"])
         else:
             matched = any(pdf_path_matches_role(p, profile, role, has_ocg=False, stroke_bands=bands)
@@ -1609,11 +1648,11 @@ def pdf_stroke_width_bands(
     profile: DrawingProfile,
     *, paths=None,
 ) -> dict[str, tuple[float, float]]:
-    """Estimate ``contour`` and ``thin`` stroke-width bands (mm) for non-OCG fallback PDFs."""
+    """Estimate ``contour`` and ``thin`` stroke-width bands (mm) for stroke-based fallback."""
     c_lo, c_hi = profile.pdf_contour_width_mm
     hist: Counter[float] = Counter()
     for path in (page.get_drawings() if paths is None else paths):
-        if path.get("layer") or path.get("type") not in ("s", "fs"):
+        if pdf_uses_layer_mapping(path, profile) or path.get("type") not in ("s", "fs"):
             continue
         col = path.get("color")
         if not col or max(col) > 0.6 or (path.get("stroke_opacity") or 0.0) <= 0.0:
@@ -1655,12 +1694,14 @@ def pdf_path_matches_role(
 ) -> bool:
     """Check whether a PyMuPDF vector path belongs to a semantic role.
 
-    Tagged paths use exact mapping. Untagged paths use
+    Mapped tags use exact lookup. ByEntity and untagged paths use
     stroke width and dash patterns, even on a partially tagged page.
     """
     layer = path.get("layer") or ""
-    if layer:
+    if pdf_uses_layer_mapping(path, profile):
         return profile.layer_has_role(layer, role)
+    if layer and (layer, role) not in profile.pdf_style_roles:
+        return False
     if path.get("type") not in ("s", "fs"):
         return False
     col = path.get("color")

@@ -8,6 +8,7 @@ import re
 from pathlib import Path
 
 from drawing_io import open_pdf
+from print_coverage import segments as _vector_segments
 import fitz
 import audit_gb_drawing as audit
 import drawing_profile as dp
@@ -15,13 +16,8 @@ import hole_projection
 import leader_check
 import pattern_projection
 import sheet_normalize as sn
+from dimension_values import override_problem
 
-NUM = r"(?:\d+(?:\.\d+)?|\.\d+)"
-SIGNED = rf"[+-]?{NUM}"
-PREFIX = r"(?:%%c|R)?"
-FORM = re.compile(rf"{PREFIX}<>(?:\s*(?:±{NUM}|\{{\\H{NUM}x;\\S{SIGNED}\^\s*{SIGNED};\}}))?", re.I)
-LITERAL = re.compile(rf"{PREFIX}({NUM})", re.I)
-THREAD = re.compile(rf"M({NUM})(?:[x×]{NUM})?-\d+[A-Za-z](?:\d+[A-Za-z])?", re.I)
 DRAWING_NO = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,79}")
 SHA = re.compile(r"[a-f0-9]{64}")
 DWG_SIGNATURE = re.compile(rb"AC10[0-9]{2}")
@@ -78,20 +74,6 @@ def _title_ink(page, bbox):
     return any(v < INK_LIMIT for v in pix.samples)
 
 
-def _vector_segments(items):
-    for item in items:
-        if item[0] in ("l", "c"):
-            yield tuple(item[1:])
-        elif item[0] == "re":
-            r = item[1]
-            corners = [r.tl, r.tr, r.br, r.bl]
-            yield from zip(corners, corners[1:] + corners[:1])
-        elif item[0] == "qu":
-            q = item[1]
-            corners = [q.ul, q.ur, q.lr, q.ll]
-            yield from zip(corners, corners[1:] + corners[:1])
-
-
 def _point_at(points, t):
     while len(points) > 1:
         points = tuple(a * (1 - t) + b * t for a, b in zip(points, points[1:]))
@@ -128,7 +110,7 @@ def pdf_outline_evidence(pdf_path, paper, *, pdf_document=None, profile=None):
         evidence["pdf_mode"] = pdf_mode
         candidates = []
         for p in paths:
-            has_ocg = bool(p.get("layer"))
+            has_ocg = dp.pdf_uses_layer_mapping(p, prof)
             border_pad = 0.0 if has_ocg else 1.5
             ctr["all_paths"] += 1
             if p.get("type") not in ("s", "fs") or not dp.pdf_path_matches_role(p, prof, "contour", has_ocg=has_ocg, stroke_bands=bands):
@@ -171,34 +153,6 @@ def pdf_outline_evidence(pdf_path, paper, *, pdf_document=None, profile=None):
             if len(found) >= 2:
                 return dict(evidence, status="PASS", ink_points_rotated_pt=found)
         return dict(evidence, status="FAIL", reason="NO_PRINTED_OUTLINE_SAMPLES")
-
-
-def override_problem(row):
-    """Check the main nominal without interpreting tolerances as measurements."""
-    measured = row["meas"]
-    derived = row["linear_from_endpoints"]
-    if measured is None or not math.isfinite(measured) or measured < 0:
-        return "MEASUREMENT_UNAVAILABLE"
-    if derived is not None and (not math.isfinite(derived) or
-                                not math.isclose(measured, derived, abs_tol=1e-5, rel_tol=0)):
-        return "DXF_MEASUREMENT_ENDPOINT_MISMATCH"
-    text = row["ovr"]
-    if text and not text.strip():
-        return "DIMENSION_TEXT_SUPPRESSED"
-    if not text or FORM.fullmatch(text.strip()):
-        return None
-    raw = text.strip()
-    reference = raw.startswith("(") and raw.endswith(")")
-    if reference:
-        raw = raw[1:-1].strip()
-    literal, thread = LITERAL.fullmatch(raw), THREAD.fullmatch(raw)
-    if not (literal or thread):
-        return "DIMENSION_OVERRIDE_REVIEW"
-    token = (literal or thread).group(1)
-    tolerance = 0.5 * 10 ** -len(token.partition(".")[2]) + 1e-8 if reference and not thread else 1e-6
-    if not math.isclose(float(token), measured, abs_tol=tolerance, rel_tol=0):
-        return "DIMENSION_OVERRIDE_VALUE_MISMATCH"
-    return None
 
 
 def title_slot(paper, *, profile=None):
@@ -440,12 +394,7 @@ def check_sheet(dxf, pdf, row, caxa=False, *, section=None, profile=None, layout
     findings = []
     number = row["drawing_no"].upper()
     parsed = audit.parse_dxf(dxf)
-    dxf_blocks = None
-    if Path(dxf).is_file():
-        try:
-            dxf_blocks = audit.parse_blocks(Path(dxf))
-        except ValueError:
-            dxf_blocks = {}
+    dxf_blocks = audit.parse_blocks(Path(dxf))
     bbases = sn.read_block_bases(dxf) if (Path(dxf).is_file() and dxf_blocks) else {}
     expand_all = profile not in (None, "gb_skill") and not (
         isinstance(profile, dp.DrawingProfile) and profile.is_default_gb_skill
@@ -560,6 +509,9 @@ def summarize_release(result):
     if "selected_sheet" in result:
         summary["selected_sheet"] = result["selected_sheet"]
     summary.update({
+        "coverage": {row["drawing_no"]: {key: row.get(key) for key in
+                     ("profile_status", "unaudited_roles", "pdf_mode", "fingerprints")}
+                     for row in result["sheets"]},
         "expected_sheets": result["expected_sheets"],
         "checked_sheets": result["checked_sheets"],
         "checks_not_performed": result["checks_not_performed"],

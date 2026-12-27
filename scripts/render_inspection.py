@@ -366,6 +366,6 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except sn.NormalizationError as exc:
+    except (OSError, ValueError, RuntimeError, TypeError, KeyError, IndexError, ArithmeticError) as exc:
         print(json.dumps({"status": "UNVERIFIED", "reason": str(exc)}, ensure_ascii=False))
         raise SystemExit(2)

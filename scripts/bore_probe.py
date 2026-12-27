@@ -2,9 +2,78 @@
 from collections import defaultdict
 from pathlib import Path
 import math
+if __name__ == "__main__":
+    from _common import require_ocp_cli
+    require_ocp_cli()
+
 import step_views as sv
 from OCP.TopAbs import TopAbs_IN,TopAbs_OUT
 from bore_stack import classify
+from OCP.IntCurvesFace import IntCurvesFace_ShapeIntersector
+from OCP.gp import gp_Dir, gp_Lin
+
+
+def _open_channel(intersector, classifier, axis, offset, z, sign, end, radius, reach):
+    """Reject axial material beyond a cylinder, including a recessed drill tip.
+
+    Two eccentric probes avoid relying on a singular cone apex. If the
+    surrounding wall ends with the cylinder, require evidence of a lateral
+    exit before discounting a remote wall across a cavity. An enlarged blind
+    recess can also have an entirely clear lip.
+    """
+    clearance = min(.002, radius/1000)
+    clear_lip = True
+    for i in range(12):
+        phi = (i+.371)*math.tau/12
+        lip = [offset[0] + (radius+clearance)*math.cos(phi),
+               offset[1] + (radius+clearance)*math.sin(phi)]
+        lip.insert(axis, z+sign*clearance)
+        classifier.Perform(sv.gp_Pnt(*lip), 1e-7)
+        if classifier.State() != TopAbs_OUT:
+            clear_lip = False
+            break
+    direction = [0., 0., 0.]
+    direction[axis] = sign
+    span = abs(end-z) + .001
+
+    def lateral_exit():
+        if not clear_lip:
+            return False
+        point = list(offset)
+        point.insert(axis, z+sign*clearance)
+        origin = sv.gp_Pnt(*point)
+        classifier.Perform(origin, 1e-7)
+        if classifier.State() != TopAbs_OUT:
+            return False
+        # A clear ray beyond the bounding box is sufficient evidence.
+        # Enclosed or crooked cavities without one remain unverified.
+        for i in range(24):
+            angle = i*math.tau/24
+            vec = [math.cos(angle), math.sin(angle)]
+            vec.insert(axis, 0.)
+            intersector.Perform(gp_Lin(origin, gp_Dir(*vec)), 0., reach)
+            if intersector.IsDone() and not intersector.NbPnt():
+                return True
+        return False
+
+    for frac in (0., .17, -.17):
+        origin = [offset[0]+radius*frac, offset[1]+radius*frac*.31]
+        origin.insert(axis, z)
+        ray = gp_Lin(sv.gp_Pnt(*origin), gp_Dir(*direction))
+        intersector.Perform(ray, 0., span)
+        if not intersector.IsDone():
+            return False
+        cuts = sorted([0., span] + [intersector.WParameter(i)
+                                    for i in range(1, intersector.NbPnt()+1)])
+        for left, right in zip(cuts, cuts[1:]):
+            if right-left <= 2e-7:
+                continue
+            pt = origin.copy()
+            pt[axis] += sign*(left+right)*.5
+            classifier.Perform(sv.gp_Pnt(*pt), 1e-7)
+            if classifier.State() != TopAbs_OUT:
+                return lateral_exit()
+    return True
 
 
 def inspect(body):
@@ -42,9 +111,28 @@ def inspect(body):
             flags.append(dict(**key,reason='ambiguous termination'));continue
         stacks[axis,offset].append([lo,hi,r,*[q==TopAbs_IN for q in blocked]])
     out=[]
+    limits = sv.bounds(body, precise=True)
+    reach = math.dist(limits[:3], limits[3:]) + 1.
+    intersector = IntCurvesFace_ShapeIntersector()
+    intersector.Load(body, 1e-7)
     for (axis,offset),rows in sorted(stacks.items()):
         try:
             for rec in classify(rows):
+                # Test complete open ends, never internal shoulders of stepped bores.
+                uncertain = False
+                for side in rec["open"]:
+                    stage = rec["stages"][0 if side == "low" else -1]
+                    sign = -1 if side == "low" else 1
+                    z = stage[0 if sign < 0 else 1]
+                    end = limits[axis if sign < 0 else axis+3]
+                    if sign*(end-z) < 1e-6:
+                        continue
+                    if not _open_channel(intersector, classifier, axis, offset, z, sign, end, stage[2], reach):
+                        flags.append(dict(axis='XYZ'[axis], offset=list(offset), side=side,
+                                          stages=rec["stages"], reason="unverified axial termination"))
+                        uncertain = True
+                if uncertain:
+                    continue
                 stage_details=[
                     dict(start_mm=round(s[0],6),end_mm=round(s[1],6),
                          length_mm=round(s[1]-s[0],6),radius_mm=round(s[2],6),
@@ -67,4 +155,11 @@ if __name__=='__main__':
     import argparse,json
     ap=argparse.ArgumentParser(description=__doc__)
     ap.add_argument('step')
-    print(json.dumps(inventory(ap.parse_args().step),ensure_ascii=False,indent=2))
+    import sys
+    args = ap.parse_args()
+    try:
+        print(json.dumps(inventory(args.step),ensure_ascii=False,indent=2,allow_nan=False))
+    except (ValueError, RuntimeError, OSError) as exc:
+        print(json.dumps(dict(status="UNVERIFIED", reason=str(exc),
+                              next_step="check STEP readability and single-solid geometry")), file=sys.stderr)
+        raise SystemExit(2)

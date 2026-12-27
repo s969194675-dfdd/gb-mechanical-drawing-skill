@@ -13,6 +13,10 @@ import math
 from pathlib import Path
 from typing import Any
 
+if __name__ == "__main__":
+    from _common import require_ocp_cli
+    require_ocp_cli()
+
 from OCP.BRepAdaptor import BRepAdaptor_Curve, BRepAdaptor_Surface
 from OCP.BRepAlgoAPI import BRepAlgoAPI_Common
 from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace
@@ -104,6 +108,8 @@ def _merge_arcs_to_circles(prims: list[dict[str, Any]]) -> list[dict[str, Any]]:
             key = (round(p["center"][0], 4), round(p["center"][1], 4), round(p["radius"], 4))
             s = p["start_deg"] % 360.0
             e = p["end_deg"] % 360.0
+            if p["end_deg"] == p["start_deg"]:
+                continue
             if e <= s:
                 arc_buckets[key].append((s, 360.0))
                 if e > 1e-4:
@@ -305,26 +311,39 @@ def _section_loops(body, kept, discarded, origin, normal, right, up, chord: floa
 
     # Verify every resulting material polygon has solid material strictly on BOTH sides of the plane
     classifier = BRepClass3d_SolidClassifier(body)
-    eps_n = 1e-3
     verified: list[Polygon] = []
     for poly in _iter_polygons(cut_geom):
+        require(poly.is_valid and poly.area > 0, "invalid section polygon")
+        # Keep the topology of the Boolean intersection. Sample distributed
+        # interior points, reducing the offset for thin walls and nearby voids.
+        x0, y0, x1, y1 = poly.bounds
+        # Circular holes are polygonized as chords. A sample inside the
+        # chord error band may be in air on the analytic solid.
+        margin = max(2.5 * chord, 1e-5)
+        samples = []
         rp = poly.representative_point()
-        p_plus = (
-            (d_n + eps_n) * normal[0] + rp.x * right[0] + rp.y * up[0],
-            (d_n + eps_n) * normal[1] + rp.x * right[1] + rp.y * up[1],
-            (d_n + eps_n) * normal[2] + rp.x * right[2] + rp.y * up[2],
-        )
-        p_minus = (
-            (d_n - eps_n) * normal[0] + rp.x * right[0] + rp.y * up[0],
-            (d_n - eps_n) * normal[1] + rp.x * right[1] + rp.y * up[1],
-            (d_n - eps_n) * normal[2] + rp.x * right[2] + rp.y * up[2],
-        )
-        classifier.Perform(gp_Pnt(*p_plus), 1e-6)
-        in_plus = classifier.State() == TopAbs_IN
-        classifier.Perform(gp_Pnt(*p_minus), 1e-6)
-        in_minus = classifier.State() == TopAbs_IN
-        if in_plus and in_minus:
-            verified.append(poly)
+        if rp.distance(poly.boundary) > margin:
+            samples.append(rp)
+        for u in (.2, .5, .8):
+            for v in (.2, .5, .8):
+                p = Point(x0+(x1-x0)*u, y0+(y1-y0)*v)
+                if poly.contains(p) and p.distance(poly.boundary) > margin:
+                    samples.append(p)
+
+        if not samples:
+            core = poly.buffer(-margin)
+            require(not core.is_empty, "section interior below chord resolution; reduce chord")
+            samples.append(core.representative_point())
+
+        def inside(p, eps):
+            coords = [(d_n+eps)*normal[i] + p.x*right[i] + p.y*up[i] for i in range(3)]
+            classifier.Perform(gp_Pnt(*coords), 1e-7)
+            return classifier.State() == TopAbs_IN
+
+        for p in samples:
+            require(any(inside(p, eps) and inside(p, -eps) for eps in (1e-3, 5e-5, 2e-6)),
+                    "unverified section region: ambiguous material on cutting plane")
+        verified.append(poly)
     require(verified, "no closed material loops on cutting plane")
 
     regions = []

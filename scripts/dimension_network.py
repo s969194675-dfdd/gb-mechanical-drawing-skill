@@ -251,6 +251,16 @@ def audit(
             obs_graph.add_independent(a, b, value)
             seen_pairs[pair_key] = signed_val
 
+    # A declared span (including a reference) must agree with the complete
+    # observed path. Never invent a total constraint for an open chain.
+    for row_id, axis, a, b, value, _ in exp_rows + obs_rows:
+        graph = obs_graphs.get(axis)
+        rel = graph.difference(a, b) if graph else None
+        if rel and _exceeds_tol(value, rel[0], tol_val, rel[1]) and row_id not in wrong:
+            wrong.append(row_id)
+            if row_id in references:
+                references.remove(row_id)
+
     rank = sum(g.rank for g in obs_graphs.values())
     missing = [
         row_id

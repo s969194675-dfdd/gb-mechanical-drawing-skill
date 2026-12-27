@@ -3,6 +3,7 @@
 from contextlib import contextmanager
 from pathlib import Path
 import fitz
+import re
 
 
 @contextmanager
@@ -21,21 +22,86 @@ def open_pdf(path, document=None):
 
 
 def iter_pairs(path: Path | str):
-    with Path(path).open("r", encoding="utf-8-sig", errors="replace") as f:
+    """Read text DXF without resynchronizing damaged records or guessing units."""
+    with Path(path).open("rb") as f:
+        # Old exports may carry long 999 comments before HEADER.
+        header = bytearray()
+        while True:
+            code = f.readline()
+            if not code:
+                break
+            value = f.readline()
+            if code.strip() == b"999":
+                continue
+            header.extend(code + value)
+            if code.strip() == b"0" and value.strip() in (b"ENDSEC", b"EOF"):
+                break
+            if len(header) > 1_048_576:
+                break
+        f.seek(0)
+        legacy = re.search(rb"\$ACADVER\s+1\s+AC(\d+)", header, re.I)
+        cp = re.search(rb"\$DWGCODEPAGE\s+3\s+ANSI_(\d+)", header, re.I)
+        encoding = "utf-8"
+        if legacy and int(legacy[1]) < 1021 and cp:
+            encoding = "cp" + cp[1].decode("ascii")
+            try:
+                b"test".decode(encoding)
+            except LookupError as exc:
+                raise ValueError("unsupported DXF code page") from exc
+        line = 0
+        unit_pending = False
+        units = None
+        seen = set()
+        kind = ""
+        section = False
+        ended = False
         while True:
             c = f.readline()
             if not c:
                 break
-            v = f.readline()
-            if not v:
-                break
-            c = c.strip()
-            if not c:
+            line += 2
+            if ended and not c.strip():
                 continue
-            try:
-                yield int(c), v.rstrip("\r\n")
-            except ValueError:
+            c = c.decode("utf-8-sig" if line == 2 else "ascii")
+            v = f.readline().decode(encoding)
+            if not v or not c.strip().isdigit() or ended:
+                raise ValueError(f"invalid DXF pair at line {line - 1}")
+            k, v = int(c), v.rstrip("\r\n")
+            if k == 999:
+                yield k, v
                 continue
+            if unit_pending:
+                if k != 70 or units is not None or int(v) not in (0, 4):
+                    raise ValueError(f"ambiguous or non-mm $INSUNITS at line {line}")
+                units = int(v)
+            unit_pending = k == 9 and v.strip() == "$INSUNITS"
+            if k == 0:
+                seen.clear()
+                kind = v
+                if v == "SECTION":
+                    if section:
+                        raise ValueError(f"nested DXF section at line {line}")
+                    section = True
+                elif v == "ENDSEC":
+                    section = False
+                elif v == "EOF":
+                    ended = True
+            # Only single-valued geometry fields. Polyline vertices, MTEXT
+            # fragments, reactors and dimension style XDATA legitimately repeat.
+            elif kind in ("LINE", "CIRCLE", "ARC", "DIMENSION", "INSERT", "LAYER"):
+                if k in (5, 8, 10, 20, 60, 62, 67, 370) or (
+                    kind == "DIMENSION" and k in (1, 2, 3, 13, 14, 15, 23, 24, 25, 42, 70)
+                ) or (kind == "LAYER" and k in (2, 70, 290)) or (
+                    kind in ("CIRCLE", "ARC") and k == 40
+                ) or (kind == "LINE" and k in (11, 21)):
+                    if k in seen:
+                        raise ValueError(f"duplicate {kind} group {k} at line {line}")
+                    seen.add(k)
+            yield k, v
+        if not ended:
+            raise ValueError("truncated DXF: missing EOF")
+        if section or unit_pending or not line:
+            raise ValueError("incomplete DXF section or header")
 
 
 def get_tag(tags, code, default=None):
@@ -168,6 +234,8 @@ class _BlockCollector:
             raise ValueError("malformed BLOCKS section: entity outside BLOCK")
 
         if self._state == "header":
+            if k == 70 and int(v) & 12:
+                raise ValueError(f"UNRESOLVED_XREF: {self._name or 'BLOCK'}")
             if k == 2:
                 if self._name is None:
                     if not v:

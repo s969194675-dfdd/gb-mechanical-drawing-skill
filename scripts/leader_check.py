@@ -138,9 +138,10 @@ def _is_shelf(
     x1, y1 = p1
     return (
         abs(y0 - y1) <= _TOL_EPS
-        and abs(abs(x1 - x0) - SHELF_WIDTH) <= _TOL_EPS
         and abs((x0 + x1) * 0.5 - tx) <= _TOL_EPS
-        and abs((y0 + y1) * 0.5 - (ty - SHELF_DROP)) <= _TOL_EPS
+        and any(abs(abs(x1 - x0) - width) <= _TOL_EPS
+                and abs((y0 + y1) * .5 - (ty - drop)) <= _TOL_EPS
+                for width, drop in ((SHELF_WIDTH, SHELF_DROP), (10., 3.4)))
     )
 
 
@@ -264,7 +265,7 @@ def review_leaders(entities: Any, cfg: Any, *, profile: Any = None, layer_table=
         f_list = item_findings[num]
         num_str = str(num)
         tip = (x, y)
-        shelf_left = None
+        shelf_anchor = None
 
         # 1. Leader MTEXT (plain number)
         mtext_hits = [e for e in leader_mtexts if e["text"] == num_str]
@@ -278,7 +279,7 @@ def review_leaders(entities: Any, cfg: Any, *, profile: Any = None, layer_table=
         else:
             tx, ty = mtext_hits[0]["p0"]
 
-            # 2. Horizontal shelf LINE centered 4.76 mm below MTEXT, width 15
+            # 2. Horizontal shelf LINE centered below MTEXT (legacy and engine presets)
             shelf_hits = [
                 e for e in leader_lines if _is_shelf(e["p0"], e["p1"], tx, ty)
             ]
@@ -290,27 +291,28 @@ def review_leaders(entities: Any, cfg: Any, *, profile: Any = None, layer_table=
                 f_list.append(
                     f"item {num}: expected 1 shelf LINE below MTEXT ({tx:g}, {ty:g}), found {len(shelf_hits)}"
                 )
-                shelf_left = (tx - SHELF_WIDTH * 0.5, ty - SHELF_DROP)
+                shelf_anchor = (tx - SHELF_WIDTH * 0.5, ty - SHELF_DROP)
             else:
                 sp0, sp1 = shelf_hits[0]["p0"], shelf_hits[0]["p1"]
-                shelf_left = sp0 if sp0[0] <= sp1[0] else sp1
+                shelf_anchor = sp0
+            anchors = (sp0, sp1) if len(shelf_hits) == 1 else (shelf_anchor,)
 
-            # 3. Leader LINE connecting shelf left endpoint to expected tip (x, y)
+            # 3. Leader LINE connecting shelf endpoint to expected tip (x, y)
             leader_hits = [
                 e
                 for e in leader_lines
                 if e["id"] not in shelf_ids
-                and (
-                    (_pt_close(e["p0"], shelf_left) and _pt_close(e["p1"], tip))
-                    or (_pt_close(e["p1"], shelf_left) and _pt_close(e["p0"], tip))
-                )
+                and any((_pt_close(e["p0"], p) and _pt_close(e["p1"], tip))
+                        or (_pt_close(e["p1"], p) and _pt_close(e["p0"], tip))
+                        for p in anchors)
             ]
             for e in leader_hits:
                 claim(e["id"], num)
+                shelf_anchor = e["p1"] if _pt_close(e["p0"], tip) else e["p0"]
 
             if len(leader_hits) != 1:
                 f_list.append(
-                    f"item {num}: expected 1 leader LINE from shelf left to ({x:g}, {y:g}), found {len(leader_hits)}"
+                    f"item {num}: expected 1 leader LINE from shelf anchor to ({x:g}, {y:g}), found {len(leader_hits)}"
                 )
 
         # 4. Marker on tip (x, y)
@@ -344,7 +346,7 @@ def review_leaders(entities: Any, cfg: Any, *, profile: Any = None, layer_table=
                     f"found {len(solids_at_tip)} SOLIDs and {len(circles_at_tip)} CIRCLEs"
                 )
 
-        if not _shape_ok(solids_at_tip, marker, tip, shelf_left):
+        if not _shape_ok(solids_at_tip, marker, tip, shelf_anchor):
             f_list.append(f"item {num}: malformed or misdirected {marker} at {tip}")
 
         # 5. BOM cells on the GB/T text layer
@@ -433,6 +435,6 @@ if __name__ == "__main__":
                              layer_table=dp.parse_layer_table(norm_dxf.tables))
         print(json.dumps(res, ensure_ascii=False, indent=2))
         raise SystemExit(int(bool(res["findings"])))
-    except sn.NormalizationError as exc:
+    except (OSError, ValueError, RuntimeError, TypeError, KeyError, IndexError, ArithmeticError) as exc:
         print(json.dumps({"status": "UNVERIFIED", "reason": str(exc)}, ensure_ascii=False))
         raise SystemExit(2)

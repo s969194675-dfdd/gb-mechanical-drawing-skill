@@ -208,7 +208,10 @@ def review(path, *, step=None, profile="auto", mapping=None, layout=None, checks
 
         def model():
             from brep_summary import summarize
-            return summarize(step)
+            summary = summarize(step)
+            if summary.get("bore_review"):
+                r.flag("model", "BORE_UNVERIFIED", summary["bore_review"], "warning")
+            return summary
 
         def project():
             from visible_edges import inspect_projection

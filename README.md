@@ -3,13 +3,13 @@
 中文 | [English](README_EN.md) | [更新日志](CHANGELOG.md)
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/Version-v8.1.0-informational.svg)](pyproject.toml)
+[![Version](https://img.shields.io/badge/Version-v8.1.1-informational.svg)](pyproject.toml)
 [![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3776AB.svg)](pyproject.toml)
 [![Platforms](https://img.shields.io/badge/Platforms-macOS%20%C2%B7%20Linux%20%C2%B7%20Windows-lightgrey.svg)](pyproject.toml)
-[![Offline Regressions](https://img.shields.io/badge/Regressions-20%2F20%20groups%20(445%20tests)-brightgreen.svg)](scripts/run_regressions.py)
+[![Offline Regressions](https://img.shields.io/badge/Regressions-21%2F21%20groups%20(473%20tests)-brightgreen.svg)](scripts/run_regressions.py)
 [![CI](https://github.com/s969194675-dfdd/gb-mechanical-drawing-skill/actions/workflows/ci.yml/badge.svg)](https://github.com/s969194675-dfdd/gb-mechanical-drawing-skill/actions/workflows/ci.yml)
 
-**`gb-mechanical-drawing-skill`** 是面向 **GB/T 机械制图** 的开源 **Agent Skill + 确定性 Python 校验工具集**，覆盖「AutoCAD COM 出图 + STEP 三维校验 + 第三方 CAD 中立审图」全链路。核心审图与 20 组回归完全离线，支持 Codex CLI、Claude Code 与 Antigravity。
+**`gb-mechanical-drawing-skill`** 是面向 **GB/T 机械制图** 的开源 **Agent Skill + 确定性 Python 校验工具集**，覆盖「AutoCAD COM 出图 + STEP 三维校验 + 第三方 CAD 中立审图」全链路。核心审图与 21 组回归完全离线，支持 Codex CLI、Claude Code 与 Antigravity。
 
 | 使用场景 | 环境与依赖 | 核心能力 |
 |---|---|---|
@@ -54,8 +54,8 @@
 需 **Python 3.11+**（OCP 已在 Python 3.12 验证）：
 
 ```bash
-pip install -r requirements.txt                 # 基础依赖（跨平台二维审图 + 15 组离线回归）
-pip install "cadquery-ocp-novtk>=7.9,<8.0"      # 可选：STEP 三维校验（20 组全量回归）
+pip install -r requirements.txt                 # 基础依赖（跨平台二维审图 + 16 组离线回归）
+pip install "cadquery-ocp-novtk>=7.9,<8.0"      # 可选：STEP 三维校验（21 组全量回归）
 pip install "pywin32>=306"                      # 可选：Windows AutoCAD COM / CAXA
 
 # 一键安装（支持 codex / claude-user / antigravity-user，或 *-project --project <dir>）
@@ -84,7 +84,7 @@ Agent 会按 [SKILL.md](SKILL.md) 任务路由自动串联脚本：
 以下用 `bash` 编写（Windows PowerShell 5.1 导出的 UTF-8 BOM 已由 `render_inspection.py` 原生兼容）：
 
 ```bash
-# 1. 离线核心回归（15/15 组，253 项）；启用 OCP 改 --all（20/20 组，445 项）
+# 1. 离线核心回归（16/16 组，275 项）；启用 OCP 改 --all（21/21 组，473 项）
 python -B scripts/run_regressions.py --no-ocp
 
 # 2. 单图只读审图（默认 gb_skill，第三方图用 --profile auto 或 --map <profile.json>）
@@ -102,8 +102,9 @@ python -B scripts/brep_summary.py path/to/part.step && python -B scripts/hlr_dum
 
 ---
 
-## 最新动态（v8.1.0 / v8.0.2 / v8.0.1 / v8.0.0）
+## 最新动态（v8.1.1 / v8.1.0 / v8.0.2 / v8.0.1 / v8.0.0）
 
+- **v8.1.1** 核查 DXF 输入、活跃图层、PDF 配准与尺寸真值。补充盲孔终止保护与薄壁剖切复核。
 - **v8.1.0** 合并单图检查，生成可定位的离线 HTML 与 JSON，支持图层草案、人工确认和真实 CAD 样本回放。 [review_sheet.py](references/review_sheet.md)
 - **v8.0.2** 修复阵列超限、块基点与专项审核入口差异。多布局用 `--layout-name` 选页。混合 PDF 按路径分类，低置信度结果须复核。
 - **上下文减负 56.3%（v8.0.1）**：`SKILL.md` 新增任务路由与禁读表，`references/gb_standards_and_pitfalls.md` 提炼为「速查表 + 15 条核心红线」，53 例历史排错迁入 [references/pitfalls_archive.md](references/pitfalls_archive.md)，统一字体、PDF 与归一化口径（零 `.py` 行为变化）。
@@ -134,7 +135,7 @@ flowchart TD
 ## 详细参考（点击展开）
 
 <details>
-<summary>核心模块一览（122 个脚本，平铺于 scripts/）</summary>
+<summary>核心模块一览（125 个脚本，平铺于 scripts/）</summary>
 
 | 分组 | 代表脚本 | 依赖 |
 |---|---|---|
@@ -144,7 +145,7 @@ flowchart TD
 | **排布与可见性** | `dimension_layout.py`, `sheet_layout.py`, `solid_probe.py`, `assembly_visibility.py` | 基础 / OCP |
 | **STEP 三维校验** | `brep_summary.py`, `hlr_dump.py`, `step_atlas.py`, `visible_edges.py`, `folded_sections.py`, `offset_review.py`, `helical_review.py` | OCP |
 | **原生 CAD/CAXA** | `gb_cad_engine.py`, `cad_session.py`, `caxa_bridge.py`, `section_sheet.py` | Windows + `pywin32` |
-| **训练与回归** | `drawing_training.py`, `blind_review.py`, `run_regressions.py`, `regression_*.py`（20 组） | 基础 / OCP |
+| **训练与回归** | `drawing_training.py`, `blind_review.py`, `run_regressions.py`, `regression_*.py`（21 组） | 基础 / OCP |
 
 </details>
 
@@ -171,7 +172,7 @@ gb-mechanical-drawing-skill/
 ├── assets/       # 合成样图（A3 零件图 / 辅助线 / 红框总览 / 放大图）
 ├── examples/     # 批量复核、关键尺寸与装配可见性示例清单
 ├── references/   # 20 份专项文档（含 pitfalls_archive.md）+ fixtures/
-└── scripts/      # 122 个 Python 工具脚本与 20 组离线回归
+└── scripts/      # 125 个 Python 工具脚本与 21 组离线回归
 ```
 
 </details>

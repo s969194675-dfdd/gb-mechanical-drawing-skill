@@ -136,7 +136,7 @@ def _print_check(pdf, parts, window, *, profile=None):
         display = page.get_displaylist(annots=False)
         paths, pdf_mode, bands, unclassified = dp.pdf_vectors(page, prof)
         for path in paths:
-            has_ocg = bool(path.get("layer"))
+            has_ocg = dp.pdf_uses_layer_mapping(path, prof)
             if (not dp.pdf_path_matches_role(path, prof, "hatch", has_ocg=has_ocg, stroke_bands=bands)
                     or path["type"] not in ("s", "fs")
                     or not path.get("color") or max(path["color"]) > .6

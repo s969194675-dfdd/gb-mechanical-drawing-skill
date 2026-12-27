@@ -11,6 +11,18 @@ DRAWING_PREFIX = os.environ.get("GB_DRAWING_PREFIX", "GB").strip() or "GB"
 DRAWING_NO_RE = re.compile(r"[A-Z][A-Z0-9]{0,15}-[A-Z]\d+")
 
 
+def require_ocp_cli():
+    """Report an absent optional CAD kernel without an import traceback."""
+    import sys
+    try:
+        from OCP import TopAbs
+    except (ImportError, OSError) as exc:
+        print(json.dumps(dict(status="UNVERIFIED", reason="OCP_UNAVAILABLE",
+                              detail=str(exc), next_step="Check cadquery-ocp and PYTHONPATH")),
+              file=sys.stderr)
+        raise SystemExit(2) from None
+
+
 def drawing_no(code):
     """Build a drawing number using the configurable GB_DRAWING_PREFIX (default 'GB')."""
     prefix = os.environ.get("GB_DRAWING_PREFIX", DRAWING_PREFIX).strip() or "GB"

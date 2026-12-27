@@ -14,6 +14,10 @@ import math
 from pathlib import Path
 from typing import Any
 
+if __name__ == "__main__":
+    from _common import require_ocp_cli
+    require_ocp_cli()
+
 from OCP.BRepAdaptor import BRepAdaptor_Surface
 from OCP.BRepGProp import BRepGProp
 from OCP.GeomAbs import (

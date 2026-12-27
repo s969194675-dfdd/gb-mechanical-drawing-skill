@@ -2,6 +2,10 @@
 from _common import drawing_no
 from pathlib import Path
 import math
+if __name__ == "__main__":
+    from _common import require_ocp_cli
+    require_ocp_cli()
+
 import step_views as sv
 from step_views import require
 from shapely.geometry import box,LineString

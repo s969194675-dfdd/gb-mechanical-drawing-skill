@@ -144,6 +144,8 @@ class AutoProfileTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             s = SheetBuilder("A4", "BYENT-01", title="单层实体测试", scale="1:1")
+            s.ocgs[OUTLINE] = s.doc.add_ocg("0")
+            s._pdf_rect(60, 90, 140, 150, OUTLINE, .5)
             # Emit thick contour (370=50), thin hidden (370=25, 6=HIDDEN2), thin center (370=25, 6=CENTER2)
             s._emit_dxf("LWPOLYLINE", [(8, "0"), (370, "50"), (6, "Continuous"), (90, 4), (70, 1),
                                        (10, "60"), (20, "90"), (10, "140"), (20, "90"), (10, "140"), (20, "150"), (10, "60"), (20, "150")])
@@ -166,10 +168,65 @@ class AutoProfileTests(unittest.TestCase):
             self.assertTrue(prof.summary().get("by_entity_mode"), prof.summary())
             self.assertEqual(prof.profile_status, "AUTO_INFERRED", prof.summary())
             res = audit.audit_pair(files["dxf"], files["pdf"], expected_paper="A4", parsed_dxf=(tables, ents), profile="auto")
+            self.assertIsNone(res["registration"]["rule"], res["registration"])
             self.assertEqual(res["hidden_lines"], 1)
             self.assertEqual(res["center_lines"], 1)
             self.assertFalse(any("placed on layer 0" in i for i in res["issues"]), res["issues"])
             self.assertFalse(any("PARTIAL_AUTO_PROFILE" in i for i in res["issues"]), res["issues"])
+
+    def test_by_entity_companion_ocgs(self):
+        from importlib.util import find_spec
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            s = SheetBuilder("A4", "MIX-01", title="混层", scale="1:1")
+            for layer, lt, lw, x in (("MODEL", "Continuous", 50, 60), ("DASH", "HIDDEN2", 25, 90),
+                                     ("0", "CENTER2", 25, 100), ("0", "Continuous", 50, 140)):
+                s._emit_dxf("LINE", [(8, layer), (370, lw), (6, lt), (10, x), (20, 90), (11, x), (21, 150)])
+            s.add_linear_dim((60, 90), (140, 90), (100, 78), 80.)
+            files = s.save(root / "mixed", with_dwg=False)
+            tables, ents = audit.parse_dxf(files["dxf"])
+            for e in ents:
+                tags = e["tags"]
+                layer = audit.get_tag(tags, 8, "0")
+                if layer not in ("MODEL", "DASH"):
+                    e["tags"] = [(k, "0" if k == 8 else val) for k, val in tags]
+                    if not any(k == 370 for k, _ in tags):
+                        e["tags"].append((370, 50 if layer == FRAME_THICK else 25))
+            prof = dp.bind_profile("auto", tables, ents)
+            self.assertEqual(prof.profile_status, "AUTO_INFERRED")
+            self.assertEqual(prof.mixed_layers, {"0"})
+            mm = 72 / 25.4
+            for case in ("MODEL", "UNRELATED", "FRAME_ONLY"):
+                pdf = root / (case + ".pdf")
+                with fitz.open() as doc:
+                    pg = doc.new_page(width=297 * mm, height=210 * mm)
+                    zero = doc.add_ocg("0")
+                    pg.draw_rect((25*mm, 5*mm, 292*mm, 205*mm), width=.50*mm, oc=zero)
+                    pg.draw_rect((112*mm, 173*mm, 292*mm, 205*mm), width=.50*mm, oc=zero)
+                    if case != "FRAME_ONLY":
+                        pg.draw_line((60*mm, 60*mm), (60*mm, 120*mm), width=.50*mm, oc=doc.add_ocg(case))
+                        pg.draw_line((140*mm, 60*mm), (140*mm, 120*mm), width=.50*mm, oc=zero)
+                        pg.draw_line((90*mm, 60*mm), (90*mm, 120*mm), width=.25*mm,
+                                     dashes="[6 3] 0", oc=doc.add_ocg("DASH"))
+                        pg.draw_rect((180*mm, 102*mm, 188*mm, 110*mm), width=.50*mm, fill=(0, 0, 0), oc=zero)
+                    doc.save(pdf)
+                report = audit.audit_pair(files["dxf"], pdf, expected_paper="A4",
+                                          parsed_dxf=(tables, ents), profile="auto")
+                reg = report["registration"]
+                self.assertEqual(reg["rule"], None if case == "MODEL" else "PDF_REGISTRATION", reg)
+                ev = gate.pdf_outline_evidence(pdf, "A4", profile=prof)
+                self.assertEqual(ev["status"] == "PASS", case != "FRAME_ONLY", ev)
+                if case == "MODEL":
+                    self.assertEqual(reg["vector_hits"], 10)
+                    with fitz.open(pdf) as doc:
+                        if find_spec("OCP") is not None:
+                            import visible_edges as ve
+                            lines = ve.pdf_lines(doc[0], profile=prof)
+                            self.assertTrue(any(abs(line.bounds[0] - 60) < .01 for line in lines))
+                        paths, _, bands, _ = dp.pdf_vectors(doc[0], prof)
+                        hidden = [p["layer"] for p in paths if dp.pdf_path_matches_role(
+                            p, prof, "hidden", stroke_bands=bands)]
+                        self.assertEqual(hidden, ["DASH"])
 
     def test_auto_profile_low_confidence_downgrades_to_partial_never_false_passes(self):
         """Ambiguous unweighted multi-layer sketch without frame must downgrade to PARTIAL_AUTO_PROFILE."""

@@ -6,6 +6,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ---
 
+## [8.1.1] - 2026-12-27
+
+- Reject damaged DXF pairs, ambiguous dimensions, unsupported explicit units and external references. Read declared legacy code pages.
+- Report unmapped active layers, unprintable outlines and sampled DXF/PDF registration and ink gaps. Preserve scoped coverage in batch summaries.
+- Correct rotated PDF coordinates, viewport dimensions, clipped ends, coincident text, nominal checks, leader presets and plotted arrow directions.
+- Avoid duplicate diameter glyphs in native TTF output. Compare declared spans with observed dimension chains.
+- Match ByEntity OCG paths only to observed DXF roles, including separate contour and hidden layers. Exclude title frames from fallback print evidence.
+- Guard uncertain bore terminations, check thin section regions at multiple offsets and improve CLI diagnostics.
+- Add isolated integrity, rotation, chain and solid regression cases.
+
 ## [8.1.0] - 2026-12-26
 
 - Added single-sheet JSON and interactive HTML reports with scoped checks, input fingerprints, and explicit evidence gaps.

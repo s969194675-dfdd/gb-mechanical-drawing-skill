@@ -496,7 +496,7 @@ def _print_issues(pdf_path, checks, holes, *, radial_eps=PLOT_EPS, profile=None,
         paths, pdf_mode, bands, unclassified = dp.pdf_vectors(page, prof)
         lines, curves = [], []
         for path in paths:
-            has_ocg = bool(path.get("layer"))
+            has_ocg = dp.pdf_uses_layer_mapping(path, prof)
             is_vis = dp.pdf_path_matches_role(path, prof, "contour", has_ocg=has_ocg, stroke_bands=bands)
             is_hid = dp.pdf_path_matches_role(path, prof, "hidden", has_ocg=has_ocg, stroke_bands=bands)
             if (not (is_vis or is_hid) or path["type"] not in ("s", "fs")
@@ -582,6 +582,12 @@ def review_holes(parsed, pdf, holes, *, profile=None, pdf_document=None):
     tables, entities = parsed
     prof = dp.bind_profile(profile, tables, entities)
     ltab = dp.parse_layer_table(tables)
+    for entity in entities:
+        tags = entity["tags"]
+        if not ltab.get(get_tag(tags, 8, "0"), {}).get("printable", True) and any(
+            prof.entity_has_role(entity, role, layer_table=ltab) for role in ("contour", "hidden")
+        ):
+            raise ValueError("hole check needs printable contour and hidden layers")
     if not prof.entity_role_rules and not prof.is_partial:
         hid_styles = {"HIDDEN", "HIDDEN2"} if prof.is_default_gb_skill else set(_CAD_HIDDEN_LINETYPES)
         for role, styles in (("contour", {"CONTINUOUS"}), ("hidden", hid_styles)):
@@ -637,6 +643,6 @@ if __name__ == "__main__":
         res = review_holes(parsed, args.dxf.with_suffix(".pdf"), _read_json(args.holes_json), profile=prof)
         print(json.dumps(res, ensure_ascii=False, indent=2))
         raise SystemExit(int(any(r["status"] != "PASS" for r in res)))
-    except sn.NormalizationError as exc:
+    except (OSError, ValueError, RuntimeError, TypeError, KeyError, IndexError, ArithmeticError) as exc:
         print(json.dumps({"status": "UNVERIFIED", "reason": str(exc)}, ensure_ascii=False))
         raise SystemExit(2)

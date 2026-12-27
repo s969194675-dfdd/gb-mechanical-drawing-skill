@@ -110,6 +110,9 @@ def review_pattern(entities: Any, p: Any, *, profile: Any = None, layer_table: d
             if s67 in (1, "1"): continue
         x, y, r = _tag_float(tmap.get(10)), _tag_float(tmap.get(20)), _tag_float(tmap.get(40))
         if x is not None and y is not None and not (x0 <= x <= x1 and y0 <= y <= y1): continue
+        if not (layer_table or {}).get(tmap.get(8, "0"), {}).get("printable", True):
+            findings.append(f"[{pid}] nonprinting contour layer")
+            continue
         if x is None or y is None or r is None or r <= 0.0:
             findings.append(f"[{pid}] malformed CIRCLE entity at ({_clean(tmap.get(10))}, {_clean(tmap.get(20))}) r={_clean(tmap.get(40))}"); continue
         if (_tag_float(tmap.get(60, 0)) != 0 or _tag_float(tmap.get(210, 0)) != 0
@@ -165,6 +168,6 @@ if __name__ == "__main__":
         res = review_pattern(norm_dxf.entities, _read_json(args.pattern_json), profile=prof, layer_table=dp.parse_layer_table(norm_dxf.tables))
         print(json.dumps(res, ensure_ascii=False, indent=2))
         raise SystemExit(int(bool(res["findings"])))
-    except sn.NormalizationError as exc:
+    except (OSError, ValueError, RuntimeError, TypeError, KeyError, IndexError, ArithmeticError) as exc:
         print(json.dumps({"status": "UNVERIFIED", "reason": str(exc)}, ensure_ascii=False))
         raise SystemExit(2)

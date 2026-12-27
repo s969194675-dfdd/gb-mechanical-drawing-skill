@@ -362,6 +362,21 @@ class TopologyTests(unittest.TestCase):
             self.assertEqual(res["profile_status"], "AUTO_INFERRED", res)
             self.assertEqual(res["status"], "PASS_SCOPED", res)
 
+            original_pdf = files["pdf"].read_bytes()
+            with fitz.open(stream=original_pdf, filetype="pdf") as src:
+                for angle in (90, 180, 270):
+                    with self.subTest(rotation=angle), fitz.open() as dst:
+                        w, h = src[0].rect.width, src[0].rect.height
+                        if angle != 180:
+                            w, h = h, w
+                        rotated = dst.new_page(width=w, height=h)
+                        rotated.show_pdf_page(rotated.rect, src, 0, rotate=angle)
+                        rotated.set_rotation(angle)
+                        files["pdf"].write_bytes(dst.tobytes())
+                        chk = ve.inspect_projection(step_p, files["dxf"], "top", (80, 90), 1, profile="auto")
+                        self.assertEqual(chk["status"], "PASS_SCOPED", chk)
+            files["pdf"].write_bytes(original_pdf)
+
             # Negative control: downgrade top edge of the box to thin 0.25 mm -> MUST fail (thin cannot fill contour gap!)
             with fitz.open() as doc:
                 pg = doc.new_page(width=297 * mm, height=210 * mm)
@@ -375,6 +390,126 @@ class TopologyTests(unittest.TestCase):
             self.assertEqual(res_bad["pdf_mode"], "stroke_style_fallback", res_bad)
             self.assertEqual(res_bad["status"], "REVIEW", res_bad)
             self.assertGreater(len(res_bad["result"]["pdf"]["missing"]), 0)
+
+
+class IntegrityGeometryTests(unittest.TestCase):
+    def test_declared_chain_total(self):
+        expected = [item(f'e{i}', str(i), str(i+1), 10) for i in range(10)]
+        actual = [dict(row, value=10.0095, reference=False) for row in expected]
+        self.assertEqual(audit(expected, actual, tol=.01)['status'], 'PASS')
+        total = item('total', '0', '10', 100, ref=True)
+        for rows in ([total]+actual, actual+[total]):
+            self.assertIn('total', audit(expected, rows, tol=.01)['wrong'])
+
+    def test_drill_tip_not_through(self):
+        import bore_probe
+        from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox, BRepPrimAPI_MakeCone, BRepPrimAPI_MakeCylinder
+        from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut
+        from OCP.gp import gp_Ax2, gp_Dir, gp_Pnt
+        for radius, depth in ((4, 12), (3, 7), (5, 15)):
+            box = BRepPrimAPI_MakeBox(60, 40, 20).Shape()
+            start = gp_Pnt(30, 20, 20-depth)
+            cylinder = BRepPrimAPI_MakeCylinder(gp_Ax2(start, gp_Dir(0, 0, 1)), radius, depth+1).Shape()
+            flat = BRepAlgoAPI_Cut(box, cylinder).Shape()
+            self.assertEqual(bore_probe.inspect(flat)['bores'][0]['kind'], 'blind')
+            cone = BRepPrimAPI_MakeCone(gp_Ax2(start, gp_Dir(0, 0, -1)), radius, 0,
+                                       radius/math.tan(math.radians(59))).Shape()
+            result = bore_probe.inspect(BRepAlgoAPI_Cut(flat, cone).Shape())
+            self.assertEqual(result['bores'], [])
+            self.assertEqual(result['review'][0]['reason'], 'unverified axial termination')
+
+    def test_cavity_wall_is_not_a_bore_bottom(self):
+        import bore_probe
+        from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox, BRepPrimAPI_MakeCylinder
+        from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut
+        from OCP.gp import gp_Ax2, gp_Dir, gp_Pnt
+        box = BRepPrimAPI_MakeBox(60, 40, 40).Shape()
+        pocket = BRepPrimAPI_MakeBox(gp_Pnt(10, 5, 5), 40, 30, 40).Shape()
+        tool = BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(-1, 20, 20), gp_Dir(1, 0, 0)), 4, 15).Shape()
+        result = bore_probe.inspect(BRepAlgoAPI_Cut(BRepAlgoAPI_Cut(box, pocket).Shape(), tool).Shape())
+        self.assertEqual([b["kind"] for b in result["bores"]], ["through"])
+        self.assertEqual(result["review"], [])
+
+        # A port into an otherwise sealed chamber must retain its measured
+        # interval without asserting through access to the outside.
+        sealed = BRepPrimAPI_MakeBox(gp_Pnt(10, 5, 5), 40, 30, 30).Shape()
+        result = bore_probe.inspect(BRepAlgoAPI_Cut(BRepAlgoAPI_Cut(box, sealed).Shape(), tool).Shape())
+        self.assertFalse(result["bores"])
+        self.assertEqual(result["review"][0]["stages"], [[0., 10., 4.]])
+        # A wider blind relief also has a clear lip, but no way out.
+        from OCP.BRepPrimAPI import BRepPrimAPI_MakeCone
+        axis = gp_Ax2(gp_Pnt(14, 20, 20), gp_Dir(1, 0, 0))
+        for depth in (.5, 2., 12.):
+            relief = BRepPrimAPI_MakeCone(axis, 5., 4.8, depth).Shape()
+            blind = BRepAlgoAPI_Cut(BRepAlgoAPI_Cut(box, tool).Shape(), relief).Shape()
+            result = bore_probe.inspect(blind)
+            self.assertFalse(result["bores"])
+            self.assertEqual(result["review"][0]["reason"], "unverified axial termination")
+
+    def test_chord_clearance(self):
+        import hlr_dump
+        from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox, BRepPrimAPI_MakeCylinder
+        from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut
+        from OCP.gp import gp_Ax2, gp_Dir, gp_Pnt
+        from OCP.STEPControl import STEPControl_Writer, STEPControl_AsIs
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        with TemporaryDirectory() as root:
+            box = BRepPrimAPI_MakeBox(gp_Pnt(0,-10,0),100,20,100).Shape()
+            for r in (30., 30.0005, 30.0001):
+                path = Path(root)/f"hole_{r}.step"
+                tool = BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(50,-11,50),gp_Dir(0,1,0)), r, 22).Shape()
+                writer = STEPControl_Writer()
+                writer.Transfer(BRepAlgoAPI_Cut(box, tool).Shape(), STEPControl_AsIs)
+                writer.Write(str(path))
+                cut = hlr_dump.extract_view(path, "front", cut_at=0)["section"]
+                self.assertEqual([len(item["holes"]) for item in cut["regions"]], [1])
+                self.assertAlmostEqual(cut["total_area_mm2"], 10000-math.pi*r*r, delta=.4)
+
+    def test_model_warning_and_layer_flags(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from unittest.mock import patch
+        import review_sheet
+        import visible_edges
+        import drawing_profile as dp
+        from _synthetic_fixtures import SheetBuilder
+        with TemporaryDirectory() as root:
+            step = Path(root)/"shape.step"
+            step.write_text("placeholder for mocked summary")
+            s = SheetBuilder("A4", "QA")
+            s.add_circle(90, 100, 20)
+            files = s.save(Path(root)/"QA", with_dwg=False)
+            with patch("brep_summary.summarize", return_value=dict(bore_review=[dict(reason="unknown")])):
+                data, _ = review_sheet.review(files["dxf"], step=step)
+                self.assertEqual(data["checks"]["model"]["status"], "PARTIAL")
+                self.assertIn("BORE_UNVERIFIED", [f["rule"] for f in data["findings"]])
+        from dataclasses import replace
+        prof = replace(dp.resolve_profile("gb_skill"), entity_role_rules={"contour": lambda e, lt: True})
+        entity = dict(kind="LINE", tags=[(8, "0"), (10,"0"), (20,"0"), (11,"10"), (21,"0")])
+        for flag in ((290,"0"), (70,"1"), (62,"-7")):
+            table = dict(LAYER=[dict(tags=[(2,"0"),flag])])
+            with self.assertRaisesRegex(ValueError, "printable"):
+                visible_edges.dxf_lines(table, [entity], profile=prof)
+
+    def test_thin_section(self):
+        import hlr_dump
+        from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
+        from OCP.gp import gp_Pnt
+        from OCP.STEPControl import STEPControl_Writer, STEPControl_AsIs
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        body = BRepPrimAPI_MakeBox(gp_Pnt(0, -.00075, 0), 50, .0015, 30).Shape()
+        with TemporaryDirectory() as root:
+            path = Path(root)/'thin.step'
+            writer = STEPControl_Writer()
+            writer.Transfer(body, STEPControl_AsIs)
+            writer.Write(str(path))
+            cut = hlr_dump.extract_view(path, 'front', cut_at=0)['section']
+            self.assertAlmostEqual(cut['total_area_mm2'], 1500, places=3)
+            self.assertEqual([r['holes'] for r in cut['regions']], [[]])
+            with self.assertRaises(ValueError):
+                hlr_dump.extract_view(path, 'front', cut_at=3)
 
 
 if __name__=='__main__':

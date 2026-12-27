@@ -3,10 +3,10 @@
 [中文](README.md) | English | [Changelog](CHANGELOG.md)
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/Version-v8.1.0-informational.svg)](pyproject.toml)
+[![Version](https://img.shields.io/badge/Version-v8.1.1-informational.svg)](pyproject.toml)
 [![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3776AB.svg)](pyproject.toml)
 [![Platforms](https://img.shields.io/badge/Platforms-macOS%20%C2%B7%20Linux%20%C2%B7%20Windows-lightgrey.svg)](pyproject.toml)
-[![Offline Regressions](https://img.shields.io/badge/Regressions-20%2F20%20groups%20(445%20tests)-brightgreen.svg)](scripts/run_regressions.py)
+[![Offline Regressions](https://img.shields.io/badge/Regressions-21%2F21%20groups%20(473%20tests)-brightgreen.svg)](scripts/run_regressions.py)
 [![CI](https://github.com/s969194675-dfdd/gb-mechanical-drawing-skill/actions/workflows/ci.yml/badge.svg)](https://github.com/s969194675-dfdd/gb-mechanical-drawing-skill/actions/workflows/ci.yml)
 
 **`gb-mechanical-drawing-skill`** is an open-source **Agent Skill + deterministic Python toolkit** for **GB/T mechanical drawing**, uniting **AutoCAD COM drafting**, **STEP 3D checks**, and **profile-neutral DXF/PDF DRC** — 100% offline for Codex CLI, Claude Code, and Antigravity.
@@ -54,8 +54,8 @@ Red lines check height alignment (`高平齐`), blue lines check length alignmen
 Requires **Python 3.11+** (OCP verified on Python 3.12):
 
 ```bash
-pip install -r requirements.txt                 # Core: 2D audit + 15 offline groups
-pip install "cadquery-ocp-novtk>=7.9,<8.0"      # Optional: STEP 3D checks (20 groups)
+pip install -r requirements.txt                 # Core: 2D audit + 16 offline groups
+pip install "cadquery-ocp-novtk>=7.9,<8.0"      # Optional: STEP 3D checks (21 groups)
 pip install "pywin32>=306"                      # Optional: Windows AutoCAD COM / CAXA
 
 # One-command install (codex / claude-user / antigravity-user, or *-project --project <dir>)
@@ -84,7 +84,7 @@ Prompt your agent directly — [SKILL.md](SKILL.md) routes the pipeline automati
 Windows PowerShell 5.1 UTF-8 BOM output is natively handled by `render_inspection.py`:
 
 ```bash
-# Core regressions (15/15, 253 tests; use --all with OCP for 20/20, 445 tests)
+# Core regressions (16/16, 275 tests; use --all with OCP for 21/21, 473 tests)
 python -B scripts/run_regressions.py --no-ocp
 
 # Single DXF/PDF read-only audit (gb_skill default, --profile auto, or --map <profile.json>)
@@ -102,8 +102,9 @@ python -B scripts/brep_summary.py path/to/part.step && python -B scripts/hlr_dum
 
 ---
 
-## What's New (`v8.1.0` / `v8.0.2` / `v8.0.1` / `v8.0.0`)
+## What's New (`v8.1.1` / `v8.1.0` / `v8.0.2` / `v8.0.1` / `v8.0.0`)
 
+- **v8.1.1** Checks DXF integrity, active layers, printed alignment and diameter values. Flags uncertain bore ends and improves section verification.
 - **v8.1.0** Review a DXF and its PDF together, inspect a local HTML report, draft a layer map or replay pinned CAD exports. [review_sheet.py](references/review_sheet.md)
 - **v8.0.2** checks block expansion limits and base points, isolates paper layouts with `--layout-name`, and examines mixed PDF layers per path. Low-confidence probes require review.
 - **56.3% Leaner Context (`v8.0.1`)**: Added task-routing & do-not-read table in `SKILL.md`, distilled `references/gb_standards_and_pitfalls.md` to a cheat sheet + **15 core guardrails**, archived **53 historical pitfalls** in [references/pitfalls_archive.md](references/pitfalls_archive.md), and aligned font/PDF/normalization rules (zero `.py` changes).
@@ -134,7 +135,7 @@ flowchart TD
 ## Detailed Reference (Expandable)
 
 <details>
-<summary>Core Module Index (122 flat scripts in scripts/)</summary>
+<summary>Core Module Index (125 flat scripts in scripts/)</summary>
 
 | Group | Key Scripts | Requires |
 |---|---|---|
@@ -144,7 +145,7 @@ flowchart TD
 | **Layout & Visibility** | `dimension_layout.py`, `sheet_layout.py`, `solid_probe.py`, `assembly_visibility.py` | Core / OCP |
 | **STEP 3D Checks** | `brep_summary.py`, `hlr_dump.py`, `step_atlas.py`, `visible_edges.py`, `folded_sections.py`, `offset_review.py`, `helical_review.py` | OCP |
 | **Native CAD / CAXA** | `gb_cad_engine.py`, `cad_session.py`, `caxa_bridge.py`, `section_sheet.py` | Windows + `pywin32` |
-| **Training & Tests** | `drawing_training.py`, `blind_review.py`, `run_regressions.py`, `regression_*.py` (20 groups) | Core / OCP |
+| **Training & Tests** | `drawing_training.py`, `blind_review.py`, `run_regressions.py`, `regression_*.py` (21 groups) | Core / OCP |
 
 </details>
 
@@ -171,7 +172,7 @@ gb-mechanical-drawing-skill/
 ├── assets/       # Synthetic previews (A3 part / guides / overview / zoom)
 ├── examples/     # Batch gate, critical dims & assembly visibility manifests
 ├── references/   # 20 topic docs (incl. pitfalls_archive.md) + fixtures/
-└── scripts/      # 122 Python scripts & 20 offline regression suites
+└── scripts/      # 125 Python scripts & 21 offline regression suites
 ```
 
 </details>

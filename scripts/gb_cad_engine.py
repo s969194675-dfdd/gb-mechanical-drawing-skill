@@ -1264,9 +1264,10 @@ class GBDrawing:
             d.PrimaryUnitsPrecision = precision
         d.TextOutsideAlign = False
         if text_override is not None:
-            d.TextOverride = self._fmt(text_override)
-        elif self.font_profile == "ttf_fangsong":
-            d.TextOverride = f"{GB_DIAM}<>"
+            # AutoCAD generates the native diameter glyph as part of <>.
+            # A second explicit GDT glyph produces a doubled symbol in TTF plots.
+            formatted = self._fmt(text_override)
+            d.TextOverride = formatted.replace(GB_DIAM + "<>", "<>").replace("%%c<>", "<>")
         d.Update()
         return d
 

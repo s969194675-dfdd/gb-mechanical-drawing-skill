@@ -3,6 +3,10 @@ from pathlib import Path
 import json
 import argparse
 import fitz
+if __name__ == "__main__":
+    from _common import require_ocp_cli
+    require_ocp_cli()
+
 from OCP.GCPnts import GCPnts_QuasiUniformDeflection
 from step_views import shape, bounds, edges, project, extract, sha, require
 from solid_sheets import plan

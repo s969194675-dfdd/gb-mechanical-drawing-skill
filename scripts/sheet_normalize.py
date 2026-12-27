@@ -278,6 +278,9 @@ def transform_entity(
         clear_paperspace=clear_paperspace,
     )
     if _is_identity(m):
+        if kind == "DIMENSION":
+            return {"kind": kind, "tags": tags,
+                    "measurement_tags": entity.get("measurement_tags", orig_tags)}
         return {"kind": kind, "tags": tags}
 
     sx_eff, sy_eff, det, is_unif = _mat_metrics(m)
@@ -429,18 +432,8 @@ def transform_entity(
 
     if kind == "DIMENSION":
         updates = {}
-        # If cached measurement (42) is absent on a linear dim and scale != 1, preserve original model length
-        if get_tag(tags, 42) is None and abs(sx_eff - 1.0) > 1e-6:
-            dk = (_sint(get_tag(tags, 70, "0"), 0) or 0) & 15
-            if dk in (0, 1):
-                p13, p23 = _sfloat(get_tag(tags, 13)), _sfloat(get_tag(tags, 23))
-                p14, p24 = _sfloat(get_tag(tags, 14)), _sfloat(get_tag(tags, 24))
-                ang = _sfloat(get_tag(tags, 50), 0.0) or 0.0
-                if None not in (p13, p23, p14, p24):
-                    dx_d, dy_d = p14 - p13, p24 - p23
-                    th_r = math.radians(ang)
-                    orig_m = math.hypot(dx_d, dy_d) if dk == 1 else abs(dx_d * math.cos(th_r) + dy_d * math.sin(th_r))
-                    updates[42] = _fmt(orig_m)
+        # Keep source-space endpoints separate from transformed paper coordinates.
+        # DIMLFAC belongs to the dimension/style, not to the viewport.
         for cx_k, cy_k in ((10, 20), (11, 21), (13, 23), (14, 24), (15, 25)):
             px, py = _sfloat(get_tag(tags, cx_k)), _sfloat(get_tag(tags, cy_k))
             if px is not None and py is not None:
@@ -457,7 +450,8 @@ def transform_entity(
                     t_parts.append(tp)
             blocks_dst[new_bname] = t_parts
             updates[2] = new_bname
-        return {"kind": "DIMENSION", "tags": _replace_or_add(tags, updates)}
+        return {"kind": "DIMENSION", "tags": _replace_or_add(tags, updates),
+                "measurement_tags": entity.get("measurement_tags", orig_tags)}
 
     return {"kind": kind, "tags": tags}
 
@@ -796,7 +790,8 @@ def _viewport_pieces(ent, clip):
             updates = dict(zip((10, 20, 11, 21), map(_fmt, line)))
             if kind == "LWPOLYLINE":
                 updates[5] = f"{handle}#{i}"
-            yield {"kind": "LINE", "tags": _replace_or_add(tags, updates)}
+            yield {"kind": "LINE", "tags": _replace_or_add(tags, updates),
+                   "clipped_ends": (math.dist(p, line[:2]) > 1e-7, math.dist(q, line[2:]) > 1e-7)}
 
 
 def _select_layout(entities, requested):

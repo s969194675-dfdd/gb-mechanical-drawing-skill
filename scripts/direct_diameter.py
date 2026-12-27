@@ -9,6 +9,8 @@ from pathlib import Path
 import re
 import drawing_profile as dp
 import sheet_normalize as sn
+from dimension_values import diameter_text
+from print_coverage import Ink, visible
 from drawing_io import open_pdf
 from sheet_scan import audit, get, xy, blocks
 
@@ -47,6 +49,7 @@ def _dxf_float(value):
 def _override_ok(value,count):
     if not isinstance(value,str):
         return False
+    value = re.sub(r"(?<=>)(?:[A-HJ-NP-Za-hj-np-z]\d{1,2}|±\d+(?:\.\d+)?)$", "", diameter_text(value))
     if count is None:
         return value in ('','<>','%%c<>')
     m=GROUP_OVERRIDE_RE.fullmatch(value)
@@ -56,6 +59,7 @@ def _override_ok(value,count):
 def _mtext_ok(text,d,count):
     if len(text)!=1 or not isinstance(text[0],str):
         return False
+    text = [re.sub(r"(?<=\d)(?:[A-HJ-NP-Za-hj-np-z]\d{1,2}|±\d+(?:\.\d+)?)$", "", diameter_text(text[0]))]
     if count is None:
         m=SINGLE_MTEXT_RE.fullmatch(text[0])
         return bool(m and abs(float(m.group(1))-d)<=EPS)
@@ -68,15 +72,20 @@ def graphic(pdf, pdf_document=None):
     with open_pdf(pdf, pdf_document) as doc:
         if len(doc)!=1: raise ValueError('single-page PDF required')
         page=doc[0]
+        ink = Ink(page)
         def millimeters(pt):
+            pt = pt * page.rotation_matrix
             return (pt.x*25.4/72, (page.rect.height-pt.y)*25.4/72)
         for p in page.get_drawings():
             edges=[(millimeters(s[1]),millimeters(s[2])) for s in p['items'] if s[0]=='l']
-            if p['fill'] is not None and len(edges)==3 and len(p['items'])==3:
+            if visible(p,'fill') and len(edges)==3 and len(p['items'])==3:
                 points=list({v for e in edges for v in e})
-                if len(points)==3:arrows.append(points)
-            elif p['color'] is not None and p.get('dashes') in ('[] 0',None):
-                lines.extend(edges)
+                if len(points)==3 and ink.at(tuple(sum(axis)/3 for axis in zip(*points))):
+                    arrows.append(points)
+            elif visible(p,'stroke') and p.get('dashes') in ('[] 0',None):
+                for a,b in edges:
+                    if all(ink.at(tuple(x+(y-x)*u for x,y in zip(a,b))) for u in (.2,.5,.8)):
+                        lines.append((a,b))
     return arrows,lines
 
 
@@ -111,6 +120,27 @@ def spans(lines,a,b,tol):
     return False
 
 
+def _direction_ok(triangles, lines, a, b, tol):
+    """Allow two outside heads only with actual outboard extension strokes."""
+    signs = []
+    for tip, opposite in ((a, b), (b, a)):
+        head = next((tri for tri in triangles if marked(tri, tip, opposite, tol)), None)
+        if not head:
+            return False
+        base = sorted(head, key=lambda p: math.dist(tip, p))[1:]
+        mid = tuple((u+v)/2 for u, v in zip(*base))
+        inward = sum((u-v)*(w-v) for u,v,w in zip(mid,tip,opposite)) > 0
+        signs.append(inward)
+        if not inward:
+            # Use the full diameter for the direction. Extrapolating a short
+            # rounded PDF arrow base magnifies sub-pixel angular errors.
+            d = math.dist(opposite, tip)
+            extra = tuple(m + (x-y)/d for m,x,y in zip(mid,tip,opposite))
+            if not spans(lines, mid, extra, tol):
+                return False
+    return signs[0] == signs[1]
+
+
 def check(path,expected,*,scale=1,profile=None, layout_name=None, normalized=None, pdf_document=None):
     path=Path(path)
     if (isinstance(scale,bool) or not isinstance(scale,(int,float))
@@ -133,7 +163,9 @@ def check(path,expected,*,scale=1,profile=None, layout_name=None, normalized=Non
         r=d*scale/2
         errors=[]
         circles=[t for t in source if math.dist(xy(t),center)<=EPS and abs(float(get(t,40))-r)<=EPS]
-        if len(circles)!=1 or any(int(get(t,i,0)) for t in circles for i in (60,67)):errors.append('MOUTH')
+        if len(circles)!=1 or any(int(get(t,i,0)) or not ltab.get(get(t,8,'0'),{}).get('printable',True)
+                                   for t in circles for i in (60,67)):
+            errors.append('MOUTH')
         def matches(t):
             u,v=xy(t),xy(t,15)
             return (math.dist(((u[0]+v[0])/2,(u[1]+v[1])/2),center)<=EPS
@@ -160,6 +192,8 @@ def check(path,expected,*,scale=1,profile=None, layout_name=None, normalized=Non
         if not _mtext_ok(text,d,count):
             errors.append('DIAMETER_TEXT')
         dh,ph=heads(solids,a,b,EPS),heads(triangles,a,b,PLOT)
+        if not _direction_ok(solids, strokes, a, b, EPS) or not _direction_ok(triangles, lines, a, b, PLOT):
+            errors.append('ARROW_DIRECTION')
         if dh!=[1,1] or len(solids)!=2:errors.append('DXF_ARROWS')
         if ph!=[1,1]:errors.append('PDF_ARROWS')
         if not spans(strokes,a,b,EPS):errors.append('DXF_SPAN')
@@ -190,6 +224,6 @@ if __name__=='__main__':
         out=check(a.dxf,json.loads(a.expected),scale=a.scale,profile=dp.profile_from_args(a),layout_name=a.layout_name)
         print(json.dumps(out,indent=2,ensure_ascii=False,allow_nan=False))
         raise SystemExit(int(out['status']!='PASS_DIRECT'))
-    except sn.NormalizationError as exc:
+    except (OSError, ValueError, RuntimeError, TypeError, KeyError, IndexError) as exc:
         print(json.dumps({"status": "UNVERIFIED", "reason": str(exc)}, ensure_ascii=False))
         raise SystemExit(2)

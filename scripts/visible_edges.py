@@ -4,6 +4,10 @@ from pathlib import Path
 
 import fitz
 import numpy as np
+if __name__ == "__main__":
+    from _common import require_ocp_cli
+    require_ocp_cli()
+
 from OCP.GCPnts import GCPnts_QuasiUniformDeflection
 from shapely.geometry import LineString, box
 from shapely.ops import unary_union
@@ -93,6 +97,8 @@ def dxf_lines(tables, entities, *, profile=None):
                 continue
             if not prof.entity_has_role(e, "contour", layer_table=ltab):
                 continue
+            require(ltab.get(sc.get(t, 8, "0"), {}).get("printable", True),
+                    "contour layer not printable")
             line = sc.curve(e["kind"], t)
             require(line is not None and line.is_valid, "unsupported outline: " + e["kind"])
             result.append(line)
@@ -135,13 +141,13 @@ def pdf_lines(page, *, profile=None, return_mode: bool = False):
     """Use the mapped outline layer only; explicitly fall back to stroke style when PDF has no OCG layers."""
     prof = dp.resolve_profile(profile)
     w_lo, w_hi = prof.pdf_contour_width_mm
-    require(not page.rotation, "rotated PDF needs explicit mapping")
     paths, pdf_mode, bands, unclassified = dp.pdf_vectors(page, prof)
     def paper(pt):
+        pt = pt * page.rotation_matrix
         return (pt.x / PT, (page.rect.height - pt.y) / PT)
     result = []
     for path in paths:
-        has_ocg = bool(path.get("layer"))
+        has_ocg = dp.pdf_uses_layer_mapping(path, prof)
         if not dp.pdf_path_matches_role(path, prof, "contour", has_ocg=has_ocg, stroke_bands=bands):
             continue
         w_raw = path.get("width")
@@ -280,6 +286,6 @@ if __name__ == "__main__":
         )
         print(json.dumps(output, ensure_ascii=False, indent=2, allow_nan=False))
         raise SystemExit(int(output["status"] != "PASS_SCOPED"))
-    except sn.NormalizationError as exc:
+    except (OSError, ValueError, RuntimeError, TypeError, KeyError, IndexError, ArithmeticError) as exc:
         print(json.dumps({"status": "UNVERIFIED", "reason": str(exc)}, ensure_ascii=False))
         raise SystemExit(2)
