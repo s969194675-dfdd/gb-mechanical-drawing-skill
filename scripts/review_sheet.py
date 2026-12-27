@@ -33,11 +33,18 @@ HINT = {
 
 def validate_checks(cfg):
     require(isinstance(cfg, dict) and cfg, "non-empty checks object required")
-    allowed = {"views", "diameters", "scale", "patterns", "through_holes", "leaders"}
+    allowed = {"views", "diameters", "scale", "patterns", "through_holes", "leaders", "plate_linear"}
     require(not set(cfg) - allowed, "unknown checks keys")
     if "scale" in cfg:
         require("diameters" in cfg and finite(cfg["scale"]) > 0, "positive diameter scale required")
-    for key in cfg.keys() - {"scale"}:
+    if "plate_linear" in cfg:
+        plate = cfg["plate_linear"]
+        require(isinstance(plate, dict) and set(plate) <= {"origin","scale_denom"},
+                "expected plate origin and optional scale_denom")
+        from plate_intent import _xy
+        _xy(plate.get("origin"))
+        require(finite(plate.get("scale_denom",1)) > 0, "positive scale denominator required")
+    for key in cfg.keys() - {"scale","plate_linear"}:
         require(cfg[key] and isinstance(cfg[key], dict if key == "leaders" else list), key)
     for view in cfg.get("views", []):
         require(isinstance(view, dict) and not set(view) - {"view", "offset", "scale", "margin", "cut_at"},
@@ -73,7 +80,7 @@ class Report:
 
     def flag(self, source, rule, message, severity="error", **detail):
         self.findings.append(dict(source=source, rule=rule, severity=severity, message=str(message),
-                                  suggestion=HINT[source], **detail))
+                                  suggestion=HINT.get(source, "核对单视图矩形板的外形、孔心、尺寸端点及显示值。"), **detail))
 
     def run(self, key, probe):
         start = len(self.findings)
@@ -210,7 +217,20 @@ def review(path, *, step=None, profile="auto", mapping=None, layout=None, checks
         if doc is not None:
             r.run("strict", strict)
             r.run("print", printed)
-            r.run("layout", scan)
+            layout_result = r.run("layout", scan)
+            if native_receipt is not None and layout_result is None:
+                # The requested native check remains UNVERIFIED. Keep independent
+                # estimated diagnostics without relabelling them as native evidence.
+                try:
+                    estimate = sheet_scan.inspect_sheet(path, **shared)
+                except Exception as exc:
+                    r.flag("layout", "ESTIMATE_UNAVAILABLE", str(exc), "warning")
+                else:
+                    r.data["estimated_layout"] = estimate
+                    for hit in estimate["findings"]:
+                        handles = [hit[k] for k in ("a", "b") if hit[k]]
+                        r.flag("layout", hit["rule"], "估算框 · " + " / ".join(handles),
+                               handles=handles, xy_mm=hit["xy_mm"], bounds="ESTIMATED")
             if "diameters" in cfg:
                 r.run("diameters", diameters)
         for key in ("leaders", "patterns", "through_holes"):
@@ -246,6 +266,26 @@ def review(path, *, step=None, profile="auto", mapping=None, layout=None, checks
 
         if step:
             r.run("model", model)
+        if "plate_linear" in cfg:
+            def plate_linear():
+                from plate_intent import audit_plate
+                require(step is not None, "plate_linear requires STEP")
+                plate = audit_plate(step,path,snapshot=snapshot,**cfg["plate_linear"])
+                require(plate["status"] in ("CLEAR_SCOPED", "REVIEW"), "unknown plate result")
+                start = len(r.findings)
+                for key in ("geometry", "missing"):
+                    for item in plate[key]:
+                        r.flag("plate_linear", key.upper(), item)
+                for item in plate["observations"]:
+                    for issue in item["issues"]:
+                        loc = {"xy_mm": item["xy_mm"]} if item.get("xy_mm") else {}
+                        r.flag("plate_linear", issue, str(item["handle"]), **loc)
+                if plate["network"]["status"]!="PASS":
+                    r.flag("plate_linear","NETWORK",plate["network"])
+                if plate["status"] == "REVIEW" and len(r.findings) == start:
+                    r.flag("plate_linear", "REVIEW", "尺寸证据未通过。")
+                return plate
+            r.run("plate_linear",plate_linear)
         if step or "views" in cfg:
             if step and doc is not None and "views" in cfg:
                 rows = r.run("projection", project)

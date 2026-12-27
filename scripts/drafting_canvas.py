@@ -27,6 +27,55 @@ class DrawingCanvas(Protocol):
     def hatch_polygon(self, pts, angle_deg=0., scale=1., layer="06_剖面线", inner_loops=None): ...
 
 
+def valid_radius(value):
+    """Validate before recording or mutating a CAD document."""
+    try:
+        ok = not isinstance(value, bool) and math.isfinite(value) and value > 0
+    except (ValueError, TypeError, OverflowError):
+        ok = False
+    if not ok:
+        raise ValueError("expected a positive finite radius")
+    return value
+
+
+def checked_point(point, *, planar=False):
+    if isinstance(point, (dict, set, frozenset, str, bytes)):
+        raise ValueError("expected ordered coordinates")
+    try:
+        xyz = tuple(point)
+        if len(xyz) in ((2,) if planar else (2, 3)) and all(
+                not isinstance(x, bool) and math.isfinite(x) for x in xyz):
+            return xyz
+    except (TypeError, ValueError, OverflowError):
+        pass
+    raise ValueError("invalid drawing point")
+
+
+def checked_hatch(outer, inner, angle, scale):
+    """Reject malformed loops before either backend emits the first entity."""
+    def ring(points):
+        if isinstance(points, (dict, set, frozenset)):
+            raise ValueError("expected ordered hatch boundary")
+        try:
+            coords = tuple(checked_point(p, planar=True) for p in points)
+        except TypeError as exc:
+            raise ValueError("invalid hatch boundary") from exc
+        if len(set(coords)) < 3:
+            raise ValueError("expected three distinct boundary points")
+        return coords
+
+    checked_point((angle, scale))
+    valid_radius(scale)
+    outer = ring(outer)
+    holes = []
+    for loop in (() if inner is None else inner):
+        if isinstance(loop, tuple) and len(loop) == 2 and isinstance(loop[1], (int, float)):
+            holes.append((checked_point(loop[0]), valid_radius(loop[1])))
+        else:
+            holes.append(ring(loop))
+    return outer, tuple(holes)
+
+
 class GBDraftingMixin:
     """Paper-space macros. Implement the DrawingCanvas primitives and paper settings."""
 
@@ -492,19 +541,15 @@ class RecordingCanvas(GBDraftingMixin):
         self.operations.append(("poly", tuple(map(tuple, pts)), closed, layer))
 
     def circle(self, c, r, layer="01_粗实线_轮廓", ltscale=None):
-        self.operations.append(("circle", tuple(c), r, layer, ltscale))
+        self.operations.append(("circle", checked_point(c), valid_radius(r), layer, ltscale))
 
     def arc(self, c, r, a_deg, b_deg, layer="01_粗实线_轮廓"):
-        self.operations.append(("arc", tuple(c), r, a_deg, b_deg, layer))
+        checked_point((a_deg, b_deg))
+        self.operations.append(("arc", checked_point(c), valid_radius(r), a_deg, b_deg, layer))
 
     def mtext(self, text, xy, height=3.5, width=0., attach=5, layer="10_文字与技术要求", rot_deg=0.):
         self.operations.append(("mtext", text, tuple(xy), height, width, attach, layer, rot_deg))
 
     def hatch_polygon(self, pts, angle_deg=0., scale=1., layer="06_剖面线", inner_loops=None):
-        loops = tuple(
-            (tuple(loop[0]), loop[1])
-            if isinstance(loop, tuple) and len(loop) == 2 and isinstance(loop[1], (int, float))
-            else tuple(map(tuple, loop))
-            for loop in (inner_loops or ())
-        )
-        self.operations.append(("hatch_polygon", tuple(map(tuple, pts)), angle_deg, scale, layer, loops))
+        pts, loops = checked_hatch(pts, inner_loops, angle_deg, scale)
+        self.operations.append(("hatch_polygon", pts, angle_deg, scale, layer, loops))

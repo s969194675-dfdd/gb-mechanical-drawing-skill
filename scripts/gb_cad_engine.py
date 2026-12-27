@@ -145,7 +145,7 @@ def connect_autocad(visible: bool = False):
 
 
 from gb_spec import GB_DIAM, GB_CBORE, GB_CSINK, GB_DEPTH, LAYERS, PAPER_SPECS
-from drafting_canvas import GBDraftingMixin, BackendCapabilities
+from drafting_canvas import GBDraftingMixin, BackendCapabilities, checked_hatch, checked_point, valid_radius
 
 
 def sanitize_gb_text(text: str, font_profile: str = "gbt_shx") -> str:
@@ -262,8 +262,17 @@ class GBDrawing(GBDraftingMixin):
             self.rough_corner_h = 5.0
 
         self.doc = app.Documents.Add("acadiso.dwt")
-        self.ms = self.doc.ModelSpace
         try:
+            # During startup pywin32 can mask a rejected name lookup as
+            # AttributeError. Retry only this read on the returned document.
+            for attempt in range(20):
+                try:
+                    self.ms = self.doc.ModelSpace
+                    break
+                except AttributeError:
+                    if attempt == 19:
+                        raise
+                    time.sleep(0.1)
             self._init_standards()
         except Exception:
             try:
@@ -468,6 +477,8 @@ class GBDrawing(GBDraftingMixin):
 
 
     def circle(self, c, r: float, layer: str = "01_粗实线_轮廓", ltscale: float | None = None):
+        c = checked_point(c)
+        valid_radius(r)
         self._set_layer(layer)
         e = self.ms.AddCircle(P(*c), float(r))
         self._entity_count += 1
@@ -482,6 +493,9 @@ class GBDrawing(GBDraftingMixin):
         return e
 
     def arc(self, c, r: float, a_deg: float, b_deg: float, layer: str = "01_粗实线_轮廓"):
+        c = checked_point(c)
+        valid_radius(r)
+        checked_point((a_deg, b_deg))
         self._set_layer(layer)
         e = self.ms.AddArc(P(*c), float(r), math.radians(a_deg), math.radians(b_deg))
         self._entity_count += 1
@@ -500,6 +514,7 @@ class GBDrawing(GBDraftingMixin):
     def hatch_polygon(self, pts, angle_deg: float = 0.0, scale: float = 1.0,
                       layer: str = "06_剖面线", inner_loops=None):
         """Create native ANSI31 HATCH with optional inner_loops (islands/holes)."""
+        pts, inner_loops = checked_hatch(pts, inner_loops, angle_deg, scale)
         outer_ent = self.poly(pts, True, "02_细实线_一般")
         inner_ents = []
         self._set_layer(layer)
@@ -590,6 +605,26 @@ class GBDrawing(GBDraftingMixin):
             d.TextPosition = P(*text_pos)
         d.Update()
         return d
+
+    def measure_dimension_text(self, text, height):
+        """Measure plain nominal text in a new working document. Always remove the probe."""
+        if not text or not all(ch in "0123456789." for ch in text):
+            raise ValueError("expected plain numeric dimension")
+        valid_radius(height)
+        probe = self.ms.AddMText(P(0., 0.), 0., text)
+        try:
+            probe.StyleName = "GB_FS"
+            probe.Height = float(height)
+            probe.Update()
+            low, high = probe.GetBoundingBox()
+            return high[0]-low[0], high[1]-low[1]
+        finally:
+            probe.Delete()
+
+    def place_plate_dimensions(self, step, origin, frame, obstacles, scale_denom=1., **options):
+        """Place scoped linear plate dimensions only, on a new working document."""
+        from plate_layout import place
+        return place(self, step, origin, frame, obstacles, scale_denom, **options)
 
     def plan_linear_dimensions(self, requests, frame, obstacles, *, gap=0.8, budget=20000):
         """Dry run with this template. Pass estimated text envelopes including tolerances."""

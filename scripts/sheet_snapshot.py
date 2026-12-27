@@ -44,6 +44,19 @@ class SheetSnapshot:
         return self.fingerprints[key]
 
     @cached_property
+    def _step_result(self):
+        # cached_property alone retries a failed load for every requested view.
+        try:
+            from ocp_core import shape
+            return shape(self.sources["step"]), None
+        except Exception as exc:
+            # Store a diagnostic, never the traceback and its CAD references.
+            message = str(exc) if isinstance(exc, ValueError) else f"{type(exc).__name__}: {exc}"
+            return None, message
+
+    @property
     def body(self):
-        from ocp_core import shape
-        return shape(self.sources["step"])
+        solid, error = self._step_result
+        if error is not None:
+            raise ValueError(error)
+        return solid

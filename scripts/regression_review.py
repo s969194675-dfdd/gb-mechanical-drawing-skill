@@ -47,6 +47,29 @@ class ReviewTests(unittest.TestCase):
     def save(self, obj):
         self.cfg.write_text(setup.encode(obj), encoding="utf-8")
 
+    def test_plate_needs_evidence(self):
+        self.save({"plate_linear":{"origin":[10,20]}})
+        r,_ = rs.review(self.dxf,checks=self.cfg)
+        self.assertEqual(r["checks"]["plate_linear"]["status"], "UNVERIFIED")
+        self.assertNotEqual(r["status"],"CLEAR_SCOPED")
+        for bad in ({},{"origin":[0,0],"extra":1},{"origin":[0,0],"scale_denom":False}):
+            with self.assertRaises(ValueError):
+                rs.validate_checks({"plate_linear":bad})
+
+    def test_plate_adapter(self):
+        self.save({"plate_linear":{"origin":[10,20]}})
+        step = self.path/"plate.step"
+        step.write_bytes(b"test")
+        for status,want in (("UNKNOWN","UNVERIFIED"),("REVIEW","REVIEW")):
+            row = dict(status=status,geometry=[],missing=["Y.high"],network=dict(status="REVIEW"),
+                       observations=[dict(handle="1",issues=["UNSUPPORTED_DIMENSION"])])
+            with patch("plate_intent.audit_plate",return_value=row),patch.dict(sys.modules,{"brep_summary":None}):
+                r,page = rs.review(self.dxf,step=step,checks=self.cfg,html=True)
+            self.assertEqual(r["checks"]["plate_linear"]["status"],want)
+            if want=="REVIEW":
+                self.assertEqual(r["status"],"REVIEW")
+                self.assertIn("Y.high",page)
+
     def test_single_parse_per_scope(self):
         import drawing_io as dio
         get = fitz.Page.get_drawings
@@ -173,6 +196,66 @@ class ReviewTests(unittest.TestCase):
             self.assertEqual(result["text_bounds"], "UNVERIFIED")
             self.assertEqual(result["checks"]["layout"]["status"], "UNVERIFIED")
             self.assertNotEqual(result["status"], "CLEAR_SCOPED")
+
+    def test_receipt_failure_keeps_estimated_conflicts(self):
+        self.save(dict(sheets=[]))
+        estimate = dict(findings=[dict(rule="TEXT_LINE", a="A", b="B", xy_mm=[17., 24.])])
+        with patch.object(rs.sheet_scan, "inspect_sheet", side_effect=[ValueError("stale"), estimate]):
+            data, _ = rs.review(self.dxf, native_receipt=self.cfg)
+        self.assertEqual(data["checks"]["layout"]["status"], "UNVERIFIED")
+        self.assertEqual(data["status"], "REVIEW")
+        self.assertEqual(data["text_bounds"], "UNVERIFIED")
+        hit = next(q for q in data["findings"] if q.get("bounds") == "ESTIMATED")
+        self.assertEqual((hit["handles"], hit["xy_mm"]), (["A", "B"], [17., 24.]))
+        self.assertEqual(data["estimated_layout"], estimate)
+        with patch.object(rs.sheet_scan, "inspect_sheet", side_effect=ValueError("bad")):
+            data, _ = rs.review(self.dxf, native_receipt=self.cfg)
+        self.assertIn("ESTIMATE_UNAVAILABLE", {q["rule"] for q in data["findings"]})
+        self.assertNotEqual(data["status"], "CLEAR_SCOPED")
+
+    def test_invalid_circle_before_any_mutation(self):
+        from drafting_canvas import RecordingCanvas
+        from gb_cad_engine import GBDrawing
+        from unittest.mock import Mock
+        ring = [(0,0), (10,0), (10,10), (0,10)]
+        record = RecordingCanvas()
+        native = object.__new__(GBDrawing)
+        native.poly = Mock(side_effect=AssertionError("early mutation"))
+        native._set_layer = native.poly
+        for draw in (record, native):
+            with self.assertRaises(ValueError):
+                draw.hatch_polygon(ring, inner_loops=[((1, float("nan")), 1)])
+            for inner in ([[[1,1],1]], [[(1,1),(2,2),(1,float("nan"))]]):
+                with self.assertRaises(ValueError):
+                    draw.hatch_polygon(ring, inner_loops=inner)
+            with self.assertRaises(ValueError):
+                draw.circle((1, float("nan")), 1)
+            with self.assertRaises(ValueError):
+                draw.arc((1,), 1, 0, 90)
+            for radius in (True, False, "2", 0, -1., float("nan"), float("inf")):
+                with self.assertRaises(ValueError):
+                    draw.hatch_polygon(ring, inner_loops=iter([((3,3), 1), ((7,7), radius)]))
+                with self.assertRaises(ValueError):
+                    draw.circle((0,0), radius)
+                with self.assertRaises(ValueError):
+                    draw.arc((0,0), radius, 10, 60)
+        self.assertFalse(record.operations)
+        record.hatch_polygon(ring, inner_loops=iter([((3,3), 1), [(6,6),(8,6),(7,8)]]))
+        self.assertEqual(len(record.operations[-1][-1]), 2)
+
+    def test_document_closed_after_renderer_failure(self):
+        from contextlib import contextmanager
+        from drawing_io import open_pdf
+        seen = []
+        @contextmanager
+        def observe(*args, **kwargs):
+            with open_pdf(*args, **kwargs) as doc:
+                seen.append(doc)
+                yield doc
+        with patch.object(rs, "open_pdf", observe), patch("review_html.render", side_effect=RuntimeError):
+            with self.assertRaises(RuntimeError):
+                rs.review(self.dxf, html=True)
+        self.assertEqual([doc.is_closed for doc in seen], [True])
 
     def test_reuse(self):
         with patch.object(rs.sn, "prepare_dxf", wraps=rs.sn.prepare_dxf) as parse, \

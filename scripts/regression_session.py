@@ -260,5 +260,47 @@ class CadIsolation(unittest.TestCase):
         self.assertFalse(getattr(ctx.exception, "__notes__", []))
 
 
+class DocumentStartupTests(unittest.TestCase):
+    def setUp(self):
+        from unittest.mock import PropertyMock
+        import gb_cad_engine as engine
+        self.engine = engine
+        self.doc = type("Document", (), {})()
+        self.doc.Close = MagicMock()
+        self.app = MagicMock()
+        self.app.Documents.Add.return_value = self.doc
+        self.lookup = PropertyMock()
+        type(self.doc).ModelSpace = self.lookup
+        self.init = self.enterContext(patch.object(engine.GBDrawing, "_init_standards"))
+        self.sleep = self.enterContext(patch.object(engine.time, "sleep"))
+
+    def test_delayed_modelspace(self):
+        space = object()
+        self.lookup.side_effect = [AttributeError("Add.ModelSpace"), space]
+        drawing = self.engine.GBDrawing(self.app)
+        self.assertIs(drawing.ms, space)
+        self.assertIs(drawing.doc, self.doc)
+        self.app.Documents.Add.assert_called_once_with("acadiso.dwt")
+        self.init.assert_called_once()
+        self.doc.Close.assert_not_called()
+
+    def test_missing_modelspace(self):
+        self.lookup.side_effect = AttributeError("Add.ModelSpace")
+        with self.assertRaises(AttributeError):
+            self.engine.GBDrawing(self.app)
+        self.assertTrue(1 < self.lookup.call_count <= 20)
+        self.app.Documents.Add.assert_called_once_with("acadiso.dwt")
+        self.init.assert_not_called()
+        self.doc.Close.assert_called_once_with(False)
+        self.app.ActiveDocument.Close.assert_not_called()
+
+    def test_fatal_modelspace(self):
+        self.lookup.side_effect = RuntimeError("disconnected")
+        with self.assertRaisesRegex(RuntimeError, "disconnected"):
+            self.engine.GBDrawing(self.app)
+        self.sleep.assert_not_called()
+        self.doc.Close.assert_called_once_with(False)
+
+
 if __name__ == "__main__":
     unittest.main()

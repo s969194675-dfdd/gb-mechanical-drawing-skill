@@ -5,6 +5,7 @@ import math
 from OCP.BRepAlgoAPI import BRepAlgoAPI_Common
 from OCP.BRepPrimAPI import BRepPrimAPI_MakeCylinder
 from OCP.TopAbs import TopAbs_OUT, TopAbs_IN, TopAbs_SOLID
+from OCP.Standard import Standard_Failure
 from OCP.TopExp import TopExp_Explorer
 from OCP.gp import gp_Ax2, gp_Dir, gp_Pnt
 
@@ -61,58 +62,66 @@ def inspect_passages(body, groups, limits, classifier, bores, flags):
         if any(a[1] > b[0]+1e-5 and abs(a[2]-b[2]) > 1e-5 for a, b in zip(spans, spans[1:])):
             continue
         mouths = [abs(lo-limits[axis]) < 1e-5, abs(hi-limits[axis+3]) < 1e-5]
-        hits = []
-        for (other, xy), cross in runs.items():
-            if axis == other:
-                continue
-            ref = point(axis, offset, 0.)
-            peer = point(other, xy, 0.)
-            z, w = peer[axis], ref[other]
-            d = abs(peer[3-axis-other]-ref[3-axis-other])
-            for low, high, r in cross:
-                if not lo-r < z < hi+r or d >= r-1e-5:
-                    continue
-                if not any(low-rad < w < high+rad and d < rad-1e-5
-                           and start-r < z < end+r for start, end, rad in spans):
-                    continue
-                center = point(axis, offset, z)
-                classifier.Perform(gp_Pnt(*center), 1e-7)
-                if classifier.State() == TopAbs_OUT:
-                    hits.append((z, r, "XYZ"[other]))
-        # Do not certify an isolated shoulder when its continuation was rejected,
-        # including oblique cross-drilling without an axis-aligned peer.
-        blocked = [f for f in flags if f.get("axis") == name and f.get("offset") == list(offset)
-                   and f["reason"] == "interrupted or core"]
-        for b in list(bores):
-            if b["axis"] != name or tuple(b["offset"]) != offset:
-                continue
-            if any(abs(f["high"]-b["stages"][0][0]) < 1e-5 or
-                   abs(f["low"]-b["stages"][-1][1]) < 1e-5 for f in blocked):
-                bores.remove(b)
-        info = dict(axis=name, offset=list(offset), measured=spans, mouths=mouths,
-                    candidate_junctions=[list(x) for x in sorted(set(hits))], status="UNVERIFIED")
-        evidence.append(info)
-        if not hits or not all(mouths) or any(b["axis"] == name and tuple(b["offset"]) == offset for b in bores):
-            continue
-        joined = []
-        for start, end, rad in spans:
-            if joined and joined[-1][1] < start-1e-5:
-                if abs(joined[-1][2]-rad) > 1e-5 or not any(
-                        z-r <= joined[-1][1]+1e-5 and z+r >= start-1e-5 for z, r, _ in hits):
-                    break
-            if joined and abs(joined[-1][2]-rad) < 1e-5:
-                joined[-1][1] = max(joined[-1][1], end)
-            else:
-                joined.append([start, end, rad])
-        if not joined or joined[-1][1] != hi:
-            continue
-        if not (_ring(classifier, axis, offset, lo+.001, joined[0][2]+.001) and
-                _ring(classifier, axis, offset, hi-.001, joined[-1][2]+.001)):
-            continue
         try:
-            if not all(clear_sleeve(body, axis, offset, *stage) for stage in joined):
+            hits = []
+            for (other, xy), cross in runs.items():
+                if axis == other:
+                    continue
+                ref = point(axis, offset, 0.)
+                peer = point(other, xy, 0.)
+                z, w = peer[axis], ref[other]
+                d = abs(peer[3-axis-other]-ref[3-axis-other])
+                for low, high, r in cross:
+                    if not lo-r < z < hi+r or d >= r-1e-5:
+                        continue
+                    if not any(low-rad < w < high+rad and d < rad-1e-5
+                               and start-r < z < end+r for start, end, rad in spans):
+                        continue
+                    center = point(axis, offset, z)
+                    classifier.Perform(gp_Pnt(*center), 1e-7)
+                    if classifier.State() == TopAbs_OUT:
+                        hits.append((z, r, "XYZ"[other]))
+            # Do not certify an isolated shoulder when its continuation was rejected,
+            # including oblique cross-drilling without an axis-aligned peer.
+            blocked = [f for f in flags if f.get("axis") == name and f.get("offset") == list(offset)
+                       and f["reason"] == "interrupted or core"]
+            for b in list(bores):
+                if b["axis"] != name or tuple(b["offset"]) != offset:
+                    continue
+                if any(abs(f["high"]-b["stages"][0][0]) < 1e-5 or
+                       abs(f["low"]-b["stages"][-1][1]) < 1e-5 for f in blocked):
+                    bores.remove(b)
+            info = dict(axis=name, offset=list(offset), measured=spans, mouths=mouths,
+                        candidate_junctions=[list(x) for x in sorted(set(hits))], status="UNVERIFIED")
+            evidence.append(info)
+            if not hits or not all(mouths) or any(b["axis"] == name and tuple(b["offset"]) == offset for b in bores):
                 continue
-        except RuntimeError:
+            joined = []
+            for start, end, rad in spans:
+                if joined and joined[-1][1] < start-1e-5:
+                    if abs(joined[-1][2]-rad) > 1e-5 or not any(
+                            z-r <= joined[-1][1]+1e-5 and z+r >= start-1e-5 for z, r, _ in hits):
+                        break
+                if joined and abs(joined[-1][2]-rad) < 1e-5:
+                    joined[-1][1] = max(joined[-1][1], end)
+                else:
+                    joined.append([start, end, rad])
+            if not joined or joined[-1][1] != hi:
+                continue
+            if not (_ring(classifier, axis, offset, lo+.001, joined[0][2]+.001) and
+                    _ring(classifier, axis, offset, hi-.001, joined[-1][2]+.001)):
+                continue
+            try:
+                if not all(clear_sleeve(body, axis, offset, *stage) for stage in joined):
+                    continue
+            except (RuntimeError, Standard_Failure):
+                info["reason"] = "sleeve check failed"
+                flags.append(dict(axis=name, offset=list(offset), reason=info["reason"]))
+                continue
+        except (RuntimeError, Standard_Failure):
+            # No shoulder on this axis is certified without the junction evidence.
+            bores[:] = [b for b in bores if (b["axis"], tuple(b["offset"])) != (name, offset)]
+            flags.append(dict(axis=name, offset=list(offset), reason="junction classifier failed"))
             continue
         details = [dict(start_mm=x, end_mm=y, length_mm=round(y-x, 6),
                         radius_mm=r, diameter_mm=round(2*r, 6)) for x, y, r in joined]

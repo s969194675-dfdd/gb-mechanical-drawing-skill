@@ -258,7 +258,7 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
     try:
         res = summarize(args.step)
-    except (ValueError, RuntimeError, OSError) as exc:
+    except (ValueError, RuntimeError, OSError, bore_probe.Standard_Failure) as exc:
         err = {"status": "ERROR", "file": args.step.name, "reason": str(exc) or type(exc).__name__}
         print(json.dumps(err, ensure_ascii=False, indent=2))
         return 1

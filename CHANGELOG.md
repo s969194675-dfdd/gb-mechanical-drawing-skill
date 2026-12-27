@@ -6,6 +6,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ---
 
+## [8.3.0] - 2026-12-28
+
+- Retry transient ModelSpace lookup failures on the newly created AutoCAD document and attempt cleanup if initialization fails.
+- Added opt-in single-view rectangular plate linear checks from STEP and native DXF, with scoped missing, duplicate and override diagnostics in review_sheet.
+- Added measured text envelopes and bounded outside placement for the same template. Diameter, thickness and tolerance dimensions remain outside the check.
+- Fixed repeated failed STEP loads, missing fallback layout diagnostics, native curve preflight and local classifier failure isolation.
+
 ## [8.2.0] - 2026-12-27
 
 - Shares DXF, PDF and STEP work within a single review. Adds conservative bore rays, clear hidden arcs, an explicit manual rib hatch plan, and a recording canvas for 21 portable macros.

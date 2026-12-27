@@ -107,10 +107,10 @@ def cut_y(body,o,y):
     return dict(y=y-y0,area=area,loops=[loops(p) for p in mat],projection=boundary,
                 rear_mm=seen.difference(lines).length)
 
-def extract(path):
+def extract(path, *, snapshot=None):
     path=Path(path)
-    sig=sha(path)
-    body=shape(path)
+    sig=sha(path) if snapshot is None else snapshot.digest("step",path)
+    body=shape(path) if snapshot is None else snapshot.body
     bound=bounds(body)
     o=bound[:3]
     W,D,H=[round(a-b,6) for a,b in zip(bound[3:],o)]
@@ -165,7 +165,8 @@ def extract(path):
         require(abs(profile.area*D-bore-vol.Mass())<.001 and got.symmetric_difference(wanted).area<.001,
                 'profile volume or material mismatch')
         model.update(kind='guide',section=sec,shoulders=xs,floor=floor)
-    require(sha(path)==sig,'source changed')
+    if snapshot is None:
+        require(sha(path)==sig,'source changed')
     return model
 
 def _safe_step_summary(path: Path) -> dict | None:

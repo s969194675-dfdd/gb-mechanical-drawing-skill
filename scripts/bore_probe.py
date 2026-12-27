@@ -11,6 +11,7 @@ from OCP.TopAbs import TopAbs_IN,TopAbs_OUT
 from bore_stack import classify
 from OCP.IntCurvesFace import IntCurvesFace_ShapeIntersector
 from OCP.gp import gp_Dir, gp_Lin
+from OCP.Standard import Standard_Failure
 
 
 def _open_channel(intersector, classifier, axis, offset, z, sign, end, radius, reach, trace):
@@ -104,7 +105,7 @@ def _intervals(ray, axis, point, limits):
                 return None
             cuts.append(z)
         return cuts
-    except RuntimeError:
+    except (RuntimeError, Standard_Failure):
         return None
 
 
@@ -124,6 +125,7 @@ def inspect(body):
     intersector = IntCurvesFace_ShapeIntersector()
     intersector.Load(body, 1e-7)
     classifier=sv.BRepClass3d_SolidClassifier(body)
+    failed = set()
     for (axis,offset,lo,hi,r),total in sorted(groups.items()):
         key=dict(axis='XYZ'[axis],offset=list(offset),low=lo,high=hi,
                  radius=r,radius_mm=round(r,6),diameter_mm=round(2*r,6))
@@ -145,17 +147,24 @@ def inspect(body):
             classifier.Perform(sv.gp_Pnt(*p),1e-7)
             return classifier.State()
         # A full 360-degree surface may still have an interrupted wall or central boss.
-        if step<1e-5 or any(state(z)!=TopAbs_OUT or any(
-            state(z,r-step,t)!=TopAbs_OUT or state(z,r+step,t)!=TopAbs_IN
-            for t in [math.tau*(j+.371)/12 for j in range(12)])
-            for z in (lo+step,lo+(hi-lo)*.5,hi-step)):
-            flags.append(dict(**key,reason='interrupted or core'));continue
-        blocked=[state(z) for z in (lo-step,hi+step)]
+        try:
+            if step<1e-5 or any(state(z)!=TopAbs_OUT or any(
+                state(z,r-step,t)!=TopAbs_OUT or state(z,r+step,t)!=TopAbs_IN
+                for t in [math.tau*(j+.371)/12 for j in range(12)])
+                for z in (lo+step,lo+(hi-lo)*.5,hi-step)):
+                flags.append(dict(**key,reason='interrupted or core'));continue
+            blocked=[state(z) for z in (lo-step,hi+step)]
+        except (RuntimeError, Standard_Failure):
+            failed.add((axis, offset))
+            flags.append(dict(**key, reason="solid classifier failed"))
+            continue
         if any(q not in (TopAbs_IN,TopAbs_OUT) for q in blocked):
             flags.append(dict(**key,reason='ambiguous termination'));continue
         stacks[axis,offset].append([lo,hi,r,*[q==TopAbs_IN for q in blocked]])
     out=[]
     for (axis,offset),rows in sorted(stacks.items()):
+        if (axis, offset) in failed:
+            continue
         try:
             for rec in classify(rows):
                 # Test complete open ends, never internal shoulders of stepped bores.
@@ -168,7 +177,12 @@ def inspect(body):
                     end = limits[axis if sign < 0 else axis+3]
                     if sign*(end-z) < 1e-6:
                         continue
-                    if not _open_channel(intersector, classifier, axis, offset, z, sign, end, stage[2], reach, trace):
+                    try:
+                        clear = _open_channel(intersector, classifier, axis, offset, z, sign, end, stage[2], reach, trace)
+                    except (RuntimeError, Standard_Failure):
+                        clear = False
+                        trace["evidence"] = "CHANNEL_CHECK_FAILED"
+                    if not clear:
                         flags.append(dict(axis='XYZ'[axis], offset=list(offset), side=side,
                                           stages=rec["stages"], reason="unverified axial termination", **trace))
                         uncertain = True
@@ -186,7 +200,8 @@ def inspect(body):
         except ValueError:
             flags.append(dict(axis='XYZ'[axis],offset=list(offset),reason='cannot link',rows=rows))
     from bore_connectivity import inspect_passages
-    connections = inspect_passages(body, groups, limits, classifier, out, flags)
+    reliable = {k: v for k, v in groups.items() if k[:2] not in failed}
+    connections = inspect_passages(body, reliable, limits, classifier, out, flags)
     return dict(bores=out, review=flags, connections=connections)
 
 
@@ -202,7 +217,7 @@ if __name__=='__main__':
     args = ap.parse_args()
     try:
         print(json.dumps(inventory(args.step),ensure_ascii=False,indent=2,allow_nan=False))
-    except (ValueError, RuntimeError, OSError) as exc:
-        print(json.dumps(dict(status="UNVERIFIED", reason=str(exc),
+    except (ValueError, RuntimeError, OSError, Standard_Failure) as exc:
+        print(json.dumps(dict(status="UNVERIFIED", reason=str(exc) or type(exc).__name__,
                               next_step="check STEP readability and single-solid geometry")), file=sys.stderr)
         raise SystemExit(2)

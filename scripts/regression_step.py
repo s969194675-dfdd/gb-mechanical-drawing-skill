@@ -481,6 +481,16 @@ class IntegrityGeometryTests(unittest.TestCase):
                 cylinder = BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(*coord), gp_Dir(*unit)), radius, 62).Shape()
                 box = BRepAlgoAPI_Cut(box, cylinder).Shape()
             result = bore_probe.inspect(box)
+            from OCP.Standard import Standard_Failure
+            from unittest.mock import patch
+            with patch("bore_connectivity.clear_sleeve", side_effect=Standard_Failure("kernel")):
+                failed = bore_probe.inspect(box)
+            self.assertFalse(failed["bores"])
+            self.assertIn("sleeve check failed", {row["reason"] for row in failed["review"]})
+            with patch("bore_connectivity._ring", side_effect=Standard_Failure("kernel")):
+                junction = bore_probe.inspect(box)
+            self.assertFalse(junction["bores"])
+            self.assertIn("junction classifier failed", {row["reason"] for row in junction["review"]})
             actual = sorted((b["axis"], b["offset"], b["diameter_mm"], b["kind"],
                              b["stage_details"][0]["length_mm"]) for b in result["bores"])
             self.assertEqual(actual, [("X", [0, 0], 12, "through", 60),
@@ -654,9 +664,28 @@ class GeometryContractTests(unittest.TestCase):
             result = bore_probe.inspect(solid)
             self.assertGreater(rays.call_count, 0)
         self.assertEqual([r["kind"] for r in result["bores"]], ["through"])
+        from OCP.Standard import Standard_Failure
+        with patch.object(bore_probe.sv, "BRepClass3d_SolidClassifier") as ctor:
+            ctor.return_value.Perform.side_effect = Standard_Failure("kernel")
+            failed = bore_probe.inspect(solid)
+            self.assertFalse(failed["bores"])
+            self.assertEqual(failed["review"][0]["reason"], "solid classifier failed")
         for fallback in (None, [0.002, 5., 5.01, 9.998]):
             with patch.object(bore_probe, "_intervals", return_value=fallback):
                 self.assertEqual(bore_probe.inspect(solid), result)
+
+    def test_failed_step_is_scoped(self):
+        from sheet_snapshot import SheetSnapshot
+        from unittest.mock import patch
+        with patch("ocp_core.shape", side_effect=[ValueError("invalid solid"), "ok"]) as load:
+            def scope():
+                return SheetSnapshot({"step": "sample.step"}, {}, None, None, {})
+            first = scope()
+            for _ in range(3):
+                with self.assertRaisesRegex(ValueError, "invalid solid"):
+                    _ = first.body
+            self.assertEqual(load.call_count, 1)
+            self.assertEqual(scope().body, "ok")
 
     def test_ray_fallback(self):
         from bore_probe import _intervals
@@ -675,6 +704,9 @@ class GeometryContractTests(unittest.TestCase):
         ray.Transition.side_effect = lambda i: IntCurveSurface_In
         self.assertIsNone(read())
         ray.NbPnt.return_value = 1
+        self.assertIsNone(read())
+        from OCP.Standard import Standard_Failure
+        ray.Perform.side_effect = Standard_Failure("kernel failure")
         self.assertIsNone(read())
         ray.Perform.side_effect = RuntimeError("failed")
         self.assertIsNone(read())

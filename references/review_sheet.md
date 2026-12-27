@@ -25,6 +25,8 @@ python -B "$s/scripts/review_sheet.py" part.dxf --profile gb_skill --step ring.s
 
 `diameters` 列出全部直接直径标注，每项为纸面圆心 x、y、实际直径和可选数量。顶层 `scale` 仅用于直径。可单独或合并传入发布清单单张图中的 `through_holes`、`leaders`、`patterns`。不要把整份发布清单作为 `--checks` 传入。原始模块的证据保存在 `checks.<模块>.result`。
 
+单面矩形板的线性尺寸完整性须显式配置 [plate_linear](plate_intent.md)。默认检查未覆盖此项。
+
 ## 团队图层模板
 
 ```powershell
@@ -85,3 +87,5 @@ DXF 图面与 PDF 配准坐标为纸面毫米。HLR 局部坐标为模型毫米�
 | 纵向筋板 | 人工核对方向与边界后调用 hlr_dump.manual_hatch_plan(view, [loop], confirmed=True)。loop 为同一视图模型毫米坐标。仅返回单独填充区，不改材料轮廓，不自动识别筋板或签发 |
 
 写侧 DrawingCanvas 约定六个图元操作。GBDraftingMixin 另需图幅设置。RecordingCanvas 只记录操作供回归，不能生成原生尺寸、DWG 或打印 PDF。GBDrawing 保留 COM 文档管理和原生写入。
+
+若显式请求的原生回执未通过核验，layout 仍为 UNVERIFIED。可用的估算布局另存 estimated_layout，冲突标明 ESTIMATED，不代替原生证据。同一次审图只尝试加载一次 STEP，失败原因保留在各视图。
