@@ -41,7 +41,10 @@ class CadIsolation(unittest.TestCase):
         self.cad.com.GetActiveObject.return_value = self.app
         self.cad.win32process.GetWindowThreadProcessId.return_value = (1, 99)
         self.enterContext(patch.object(self.cad, "time", MagicMock()))
-        self.tasklist = self.enterContext(patch.object(self.cad.subprocess, "check_output", return_value=b""))
+        # Patching the shared subprocess module breaks platform.win32_ver()
+        # during dependency imports on Windows Python 3.11.
+        self.tasklist = MagicMock(return_value=b"")
+        self.cad.subprocess = SimpleNamespace(check_output=self.tasklist)
 
     def test_busy_before_dispatch(self):
         self.tasklist.return_value = b'"acad.exe","123"'
@@ -438,7 +441,7 @@ class CadIsolation(unittest.TestCase):
                 self.quit_calls += 1
 
         starter = FlakyStarter()
-        c_mod.subprocess.check_output = MagicMock(return_value=b"")
+        c_mod.subprocess = SimpleNamespace(check_output=MagicMock(return_value=b""))
         c_mod.com.DispatchEx.return_value = starter
         c_mod.com.GetActiveObject.side_effect = TransientBusy(-2147221021, "MK_E_UNAVAILABLE")
         with self.assertRaisesRegex(RuntimeError, "no dedicated") as ctx:
