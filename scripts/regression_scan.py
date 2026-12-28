@@ -33,6 +33,26 @@ class CollisionTests(unittest.TestCase):
         rows.append(item("m", "rail", [(15, 5), (24, 7)]))
         self.assertEqual(conflicts(rows, FRAME), [])
 
+    def test_inset_corner_tangencies(self):
+        # Each segment touches exactly one corner of the 0.15 mm inset.
+        for kind, bounds, ends in [
+            ("zone", [54, 45, 68, 59], [(4, 50), (89, 65)]),
+            ("text", [45, 43, 67, 57], [(12, 39), (77, 74)]),
+            ("text", [30, 19, 44, 34], [(29, 16), (95, 30)]),
+        ]:
+            for points in (ends, ends[::-1]):
+                with self.subTest(kind=kind, points=points):
+                    self.assertEqual(conflicts([item("a", kind, bounds),
+                                                item("b", "rail", points)], FRAME), [])
+
+    def test_inset_corner_near_misses_and_penetrations(self):
+        for kind, rule in [("zone", "ZONE"), ("text", "TEXT_LINE")]:
+            rect = item("a", kind, [54, 45, 68, 59])
+            for dy in (1e-9, -1e-9):
+                line = item("b", "leader", [(4, 50 + dy), (89, 65 + dy)])
+                expected = [dict(rule=rule, a="a", b="b")] if dy < 0 else []
+                self.assertEqual(conflicts([rect, line], FRAME), expected)
+
     def test_overlaps(self):
         rows = [item("q", "rail", [(2, 2), (14, 14)]), item("p", "rail", [(8, 8), (16, 16)])]
         self.assertEqual(conflicts(rows, FRAME), [dict(rule="OVERLAP", a="p", b="q")])

@@ -8,6 +8,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [8.3.1] - 2026-12-28
 
+- Distinguish tangency from penetration at inset rectangular text and zone corners for straight segments.
 - Bound AutoCAD readiness probes to the dedicated hidden process and window. Check and close only a pristine startup drawing before readback, and report the failed session stage.
 
 - Reject ambiguous or null receipt files in both review tools. Compare model-space MTEXT content before writing a new native receipt.
