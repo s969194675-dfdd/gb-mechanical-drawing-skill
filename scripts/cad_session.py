@@ -165,22 +165,41 @@ def _drawing(app, paper):
             time.sleep(4)
 
 
-def _readback(app, path):
+def _readback(app, path, *, mtext=None):
     time.sleep(3)
-    for _ in range(35):
-        if app.GetAcadState().IsQuiescent:
-            break
+    for attempt in range(35):
+        # Late-bound COM name lookup can turn RPC_E_CALL_REJECTED into
+        # AttributeError. Retry only this read, never Documents.Open.
+        try:
+            if app.GetAcadState().IsQuiescent:
+                break
+        except AttributeError:
+            if attempt == 34:
+                raise
         time.sleep(0.4)
     else:
         raise RuntimeError("AutoCAD busy")
     path = Path(path).resolve()
     opened = app.Documents.Open(str(path), True)
+    if mtext is not None:
+        # The active drawing alone cannot authenticate the return value of Open.
+        # Never close an unverified document, nor repeat the Open call.
+        for attempt in range(20):
+            try:
+                if opened.ReadOnly is not True or Path(opened.FullName).resolve(strict=True) != path:
+                    raise RuntimeError("unexpected Documents.Open identity")
+                break
+            except AttributeError:
+                if attempt == 19:
+                    raise
+                time.sleep(.25)
     with _guard("close readback", lambda: opened.Close(False)):
         time.sleep(3)
         active = app.ActiveDocument
         if not active.ReadOnly or Path(active.FullName).resolve() != path:
             raise RuntimeError("unexpected readback identity")
-        opened = active
+        if mtext is None:
+            opened = active
         opened.Regen(1)
         dims = []
         labels = {}
@@ -208,6 +227,8 @@ def _readback(app, path):
                     area = float(e.Area)
                 hatches.append([str(e.Handle), area])
             if name == "AcDbMText":
+                if mtext is not None:
+                    mtext[str(e.Handle)] = str(e.TextString)
                 a, b = e.GetBoundingBox()
                 labels[str(e.Handle)] = [a[0], a[1], b[0], b[1]]
         return dict(count=opened.ModelSpace.Count, dims=dims, labels=labels, hatches=hatches)

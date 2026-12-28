@@ -188,6 +188,10 @@ def _dimension_ink(block, t, layers, axis, a, b):
 
 def audit_plate(step, dxf, origin, scale_denom=1., *, snapshot=None):
     """Independent single-view DXF check. No plan or handle map is trusted."""
+    return _audit_plate(step,dxf,origin,scale_denom,snapshot=snapshot)[1]
+
+
+def _audit_plate(step, dxf, origin, scale_denom=1., *, snapshot=None):
     if snapshot is None:
         digest = sha(dxf)
         (tables,entities),blocks,_ = read_sheet(dxf)
@@ -197,6 +201,13 @@ def audit_plate(step, dxf, origin, scale_denom=1., *, snapshot=None):
         require(not norm.normalized and norm.space_mode=="model_1to1", "native model space required")
         tables,entities,blocks = norm.tables,norm.entities,norm.blocks
     intent = plate_intent(step,origin,scale_denom,snapshot=snapshot)
+    result = _audit_entities(intent,tables,entities,blocks,digest)
+    if snapshot is None:
+        require(sha(dxf)==digest and sha(step)==intent["step_sha256"],"changed source")
+    return intent, result
+
+
+def _audit_entities(intent,tables,entities,blocks,digest, *, resolve=None):
     layers = parse_layer_table(tables)
     styles = {dict(e["tags"]).get(2):e["tags"] for e in tables["DIMSTYLE"]}
     expected = [d["edge"] for d in intent["dimensions"]]
@@ -227,6 +238,7 @@ def audit_plate(step, dxf, origin, scale_denom=1., *, snapshot=None):
             row.update(points=[a,b],xy_mm=_pt(t,11))
             angle = float(t.get(50,0)) % 180
             candidates = []
+            equivalent = None
             for d in intent["dimensions"]:
                 target = 90 if d["edge"]["axis"]=="Y" else 0
                 if not abs(math.remainder(angle-target,180)) <= EPS:
@@ -234,6 +246,11 @@ def audit_plate(step, dxf, origin, scale_denom=1., *, snapshot=None):
                 if any(_close(a,x) and _close(b,y) for x,y in
                        [(d["start"],d["end"]),(d["end"],d["start"])]):
                     candidates.append(d)
+                elif resolve is not None and not flags:
+                    proof = resolve(d,a,b,_pt(t,10))
+                    if proof:
+                        equivalent = proof
+                        candidates.append(d)
             if len(candidates)!=1:
                 issues.append("UNBOUND_ENDPOINTS")
                 continue
@@ -277,6 +294,8 @@ def audit_plate(step, dxf, origin, scale_denom=1., *, snapshot=None):
             if not _dimension_ink(block,t,layers,int(edge["axis"]=="Y"),a,b):
                 issues.append("UNVERIFIED_DIMENSION_LINES")
             if not issues:
+                if equivalent:
+                    row["equivalence"] = equivalent
                 observed.append(dict(edge,id=f"dim-{i}",value=value,reference=False))
         except (KeyError, ValueError, TypeError, OverflowError):
             issues.append("MALFORMED_DIMENSION")
@@ -284,8 +303,6 @@ def audit_plate(step, dxf, origin, scale_denom=1., *, snapshot=None):
     used = [q.get("intent") for q in evidence if not q["issues"]]
     missing = [q["id"] for q in expected if q["id"] not in used]
     ok = not flags and not missing and not any(r["issues"] for r in evidence) and graph["status"]=="PASS"
-    if snapshot is None:
-        require(sha(dxf)==digest and sha(step)==intent["step_sha256"],"changed source")
     return dict(status="CLEAR_SCOPED" if ok else "REVIEW", scope=SCOPE, excluded=list(EXCLUDED),
                 dxf_sha256=digest,step_sha256=intent["step_sha256"],network=graph,
                 missing=missing,geometry=flags,observations=evidence)

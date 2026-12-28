@@ -6,6 +6,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ---
 
+## [8.3.1] - 2026-12-28
+
+- Bound AutoCAD readiness probes to the dedicated hidden process and window. Check and close only a pristine startup drawing before readback, and report the failed session stage.
+
+- Reject ambiguous or null receipt files in both review tools. Compare model-space MTEXT content before writing a new native receipt.
+- Reconcile untagged pairs of filled linear-dimension arrows in mixed-layer prints with native blocks. Preserve raw counts and warn on ambiguous or unmatched strokes.
+
+- Check the designated drawing number field consistently in default template audits and scans. Reject unrelated receipt suffixes. Preserve Unicode in redirected JSON from review_sheet, sheet_scan and direct_diameter.
+
+- Added optional `plate_linear.bind_view` for projected plate-face dimensions. Full single-face diagnostics remain available alongside the scoped binding evidence.
+- Added `native_receipt.py` for read-only native MTEXT bounds from an existing single-sheet drawing. It checks the native title, dimension handles and file identities before publishing a new receipt. The receipt supplies layout evidence only.
+
 ## [8.3.0] - 2026-12-28
 
 - Retry transient ModelSpace lookup failures on the newly created AutoCAD document and attempt cleanup if initialization fails.

@@ -5,6 +5,7 @@ import json
 import math
 import os
 import re
+import sys
 from pathlib import Path
 
 DRAWING_PREFIX = os.environ.get("GB_DRAWING_PREFIX", "GB").strip() or "GB"
@@ -82,3 +83,10 @@ def strict_json(path):
 
     return read_json(path, object_pairs_hook=unique, parse_constant=invalid,
                      parse_float=lambda value: finite(float(value)))
+
+def print_json(data, *, stream=None):
+    """Write parseable JSON even when a redirected stream uses a legacy codec."""
+    stream = sys.stdout if stream is None else stream
+    encoding = getattr(stream, "encoding", None) or "utf-8"
+    ascii_only = encoding.lower().replace("-", "") != "utf8"
+    print(json.dumps(data, ensure_ascii=ascii_only, allow_nan=False, indent=2), file=stream)

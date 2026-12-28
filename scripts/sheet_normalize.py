@@ -1041,6 +1041,7 @@ class NormalizedDXF:
     entity_count_out: int
     layout_name: str | None = None
     cycles: int = 0
+    block_bases: dict[str, tuple[float,float]] | None = None
 
     def checked(self):
         if self.cycles:
@@ -1135,6 +1136,7 @@ def normalize_parsed(
             tables=tables,
             entities=entities,
             blocks=bsrc,
+            block_bases=bbases,
             normalized=False,
             space_mode="model_1to1",
             frame_scale=1.0,

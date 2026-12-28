@@ -124,7 +124,7 @@ def get_tag(tags, code, default=None):
 
 
 def _parse(pairs):
-    tables = {"LAYER": [], "STYLE": [], "DIMSTYLE": []}
+    tables = {"LAYER": [], "STYLE": [], "DIMSTYLE": [], "BLOCK_RECORD": []}
     entities = []
     section = None
     cur_table = None

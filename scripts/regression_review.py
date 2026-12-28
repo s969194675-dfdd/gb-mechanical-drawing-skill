@@ -47,6 +47,103 @@ class ReviewTests(unittest.TestCase):
     def save(self, obj):
         self.cfg.write_text(setup.encode(obj), encoding="utf-8")
 
+
+    def _title_sample(self, code, stem="unrelated", second=None):
+        from _synthetic_fixtures import SheetBuilder, OUTLINE, TEXT
+        s = SheetBuilder("A4", code, title="AX-P23")
+        if second is not None:
+            s.add_mtext(second,(s.w-s.c-8,s.c+4),height=2.5,layer=TEXT,attach=5,
+                        pdf_center=True,force_pdf=True)
+        s.add_rect(50,90,90,125,OUTLINE)
+        return s.save(self.path/stem)["dxf"]
+
+    def test_title_field_only(self):
+        for i,code in enumerate(("GB-P01","AB-C-01","K42-01","VX9-001")):
+            f = self._title_sample(code,"renamed"+str(i))
+            for enabled in (False,True):
+                row = rs.sheet_scan.recognize(f,need_pdf=enabled,profile="gb_skill")[0]
+                self.assertEqual(row["drawing_no"],code)
+            self.assertFalse(rs.audit.audit_pair(f,f.with_suffix(".pdf"))["issues"])
+
+    def test_missing_or_wrong_title(self):
+        for i,code in enumerate(("","K42","A--01","K42_01","GB-P 01","01","AB-CD")):
+            f = self._title_sample(code,"GB-P0"+str(i))
+            for enabled in (False,True):
+                with self.assertRaises(ValueError):
+                    rs.sheet_scan.recognize(f,need_pdf=enabled,profile="gb_skill")
+            q,_ = rs.review(f,profile="gb_skill")
+            self.assertEqual(q["checks"]["strict"]["status"],"REVIEW")
+            self.assertEqual(q["checks"]["layout"]["status"],"UNVERIFIED")
+
+    def test_title_ambiguity(self):
+        f = self._title_sample("GB-P01",second="GB-P02")
+        with self.assertRaises(ValueError):
+            rs.sheet_scan.recognize(f,need_pdf=False,profile="gb_skill")
+        self.assertTrue(any(x.startswith("TITLE_ID:") for x in
+                            rs.audit.audit_pair(f,f.with_suffix(".pdf"))["issues"]))
+
+    def test_title_leading_zero(self):
+        f = self._title_sample("VX9-001")
+        g = self._title_sample("VX9-01","other")
+        shutil.copyfile(g.with_suffix(".pdf"),f.with_suffix(".pdf"))
+        q,_ = rs.review(f,profile="gb_skill")
+        self.assertEqual(q["checks"]["strict"]["status"],"REVIEW")
+        self.assertEqual(q["checks"]["layout"]["status"],"UNVERIFIED")
+
+    def _code_record(self, number, key):
+        f = self._title_sample(number)
+        entities = rs.sn.prepare_dxf(f).entities
+        labels = {}
+        for e in entities:
+            if e["kind"]=="MTEXT":
+                x,y = rs.sheet_scan.xy(e["tags"])
+                labels[dict(e["tags"])[5]] = [x-1,y-1,x+1,y+1]
+        files = [f,f.with_suffix(".dwg"),f.with_suffix(".pdf")]
+        native = dict(sheets=[dict(code=key,readonly_reopen=True,labels=labels,
+                                   sha256={p.name:sha(p) for p in files})])
+        return rs.sheet_scan.native_boxes(f,number,entities,native)
+
+    def test_receipt_numeric_suffix(self):
+        with self.assertRaises(ValueError):
+            self._code_record("K42-01","01")
+
+    def test_receipt_unrelated_prefix(self):
+        with patch("_common.DRAWING_PREFIX","GB"),self.assertRaises(ValueError):
+            self._code_record("AC-P01","P01")
+
+    def test_legacy_exercise_key(self):
+        with patch("_common.DRAWING_PREFIX","GB"):
+            self.assertTrue(self._code_record("GB-P01","P01"))
+
+    def test_receipt_partial_number(self):
+        with self.assertRaises(ValueError):
+            self._code_record("X-AB-P01","AB-P01")
+
+    def test_redirected_json(self):
+        from _common import print_json
+        data = {"status":"PASS_DIRECT","text":"直径 ∅ ⌀ 𠀀","literal":r"\u2205"}
+        for encoding in ("gbk","ascii","utf-8"):
+            buf = io.BytesIO()
+            with io.TextIOWrapper(buf,encoding=encoding,errors="strict",write_through=True) as stream:
+                print_json(data,stream=stream)
+                text = buf.getvalue().decode(encoding)
+                self.assertEqual(json.loads(text),data)
+                if encoding=="utf-8":
+                    self.assertIn("∅",text)
+
+    def test_unicode_disk_and_console(self):
+        path = self.path/"∅.dxf"
+        shutil.copyfile(self.dxf,path)
+        shutil.copyfile(self.pdf,path.with_suffix(".pdf"))
+        buf = io.BytesIO()
+        with io.TextIOWrapper(buf,encoding="gbk",write_through=True) as stream, \
+                redirect_stdout(stream),patch.object(sys,"argv",["review",str(path),"--profile","gb_skill"]):
+            rc = rs.main()
+            value = json.loads(buf.getvalue().decode("gbk"))
+        self.assertEqual(self.cli(rs,path,"--profile","gb_skill","--out",self.out),rc)
+        self.assertEqual(value,json.loads(self.out.read_text(encoding="utf8")))
+        self.assertIn("∅",self.out.read_text(encoding="utf8"))
+
     def test_plate_needs_evidence(self):
         self.save({"plate_linear":{"origin":[10,20]}})
         r,_ = rs.review(self.dxf,checks=self.cfg)
@@ -160,6 +257,116 @@ class ReviewTests(unittest.TestCase):
             self.assertEqual((canvas.spec["w"], canvas.spec["h"]), (width, height))
             canvas.draw_frame_and_titleblock("试件", "A-P01", "示例", "1:1", "合成")
             self.assertIn("A-P01", [op[1] for op in canvas.operations if op[0] == "mtext"])
+
+    def _receipt_sample(self):
+        self.dxf.with_suffix(".dwg").write_bytes(b"synthetic")
+        text, dims, labels = {}, [], {}
+        for e in rs.sn.prepare_dxf(self.dxf).entities:
+            tags = dict(e["tags"])
+            if e["kind"] == "MTEXT":
+                x, y = rs.sheet_scan.xy(e["tags"])
+                text[tags[5]] = tags[1]
+                labels[tags[5]] = [x-1, y-1, x+1, y+1]
+            if e["kind"] == "DIMENSION":
+                dims.append([tags[5]])
+        return text, dict(dims=dims, labels=labels)
+
+    def test_collect_receipt(self):
+        import drawing_io
+        import native_receipt as nr
+        text, data = self._receipt_sample()
+
+        def read(dwg, observed):
+            self.assertEqual(dwg, self.dxf.with_suffix(".dwg"))
+            observed.update(text)
+            return data
+
+        with patch.object(nr, "_read", side_effect=read) as reader, \
+                patch.object(drawing_io, "iter_pairs", wraps=drawing_io.iter_pairs) as parse:
+            self.assertEqual(self.cli(nr, self.dxf, "--out", self.out), 0)
+            self.assertEqual((reader.call_count, parse.call_count), (1, 1))
+        row, = json.loads(self.out.read_text(encoding="utf8"))["sheets"]
+        self.assertEqual(set(row), {"code", "labels", "readonly_reopen", "sha256"})
+        self.assertEqual(row["code"], "GB-P01")
+        self.assertEqual(row["labels"], data["labels"])
+        result, _ = rs.review(self.dxf, native_receipt=self.out)
+        self.assertEqual(result["text_bounds"], "NATIVE_MTEXT")
+        self.assertEqual(result["checks"]["layout"]["result"]["native_labels"], len(text))
+
+    def test_collect_wrong_document(self):
+        import native_receipt as nr
+        for fault in ("title", "dims", "bounds", "missing", "changed"):
+            with self.subTest(fault=fault):
+                text, data = self._receipt_sample()
+
+                def read(dwg, observed):
+                    observed.update(text)
+                    if fault == "title":
+                        for key in observed:
+                            if observed[key] == "GB-P01":
+                                observed[key] = "GB-P02"
+                    if fault == "dims":
+                        data["dims"].append(["foreign"])
+                    if fault == "bounds":
+                        data["labels"][next(iter(text))] = [0, 0, 1, 1]
+                    if fault == "missing":
+                        data["labels"].pop(next(iter(text)))
+                    if fault == "changed":
+                        dwg.write_bytes(b"altered")
+                    return data
+
+                with patch.object(nr, "_read", side_effect=read) as reader:
+                    self.assertEqual(self.cli(nr, self.dxf, "--out", self.out), 2)
+                    reader.assert_called_once()
+                self.assertFalse(self.out.exists())
+
+    def test_collect_preflight_and_no_clobber(self):
+        import native_receipt as nr
+        with patch.object(nr, "_read") as reader:
+            self.assertEqual(self.cli(nr, self.dxf, "--out", self.out), 2)
+            self._receipt_sample()
+            self.out.write_bytes(b"keep")
+            self.assertEqual(self.cli(nr, self.dxf, "--out", self.out), 2)
+            reader.assert_not_called()
+        with self.assertRaises(FileExistsError):
+            nr._publish(self.out, "late")
+        self.assertEqual(self.out.read_bytes(), b"keep")
+
+    def test_collect_label_content(self):
+        import native_receipt as nr
+        text, data = self._receipt_sample()
+        key = next(k for k, v in text.items() if v != "GB-P01")
+        text[key] += " extra"
+
+        def read(dwg, observed):
+            observed.update(text)
+            return data
+
+        with patch.object(nr, "_read", side_effect=read):
+            self.assertEqual(self.cli(nr, self.dxf, "--out", self.out), 2)
+        self.assertFalse(self.out.exists())
+
+    def test_scan_explicit_null(self):
+        self.save(None)
+        with self.assertRaises(ValueError):
+            rs.sheet_scan.load_native_receipt(self.cfg)
+
+    def test_scan_duplicate_receipt(self):
+        for raw in ('{"sheets":[],"sheets":[]}',
+                    '{"sheets":[{"readonly_reopen":false,"readonly_reopen":true}]}'):
+            self.cfg.write_text(raw, encoding="utf8")
+            with self.assertRaises(ValueError):
+                rs.sheet_scan.load_native_receipt(self.cfg)
+
+    def test_collect_session_failure(self):
+        import native_receipt as nr
+        self._receipt_sample()
+        with patch.object(nr, "_read", side_effect=RuntimeError("cleanup failed")), \
+                patch.object(sys, "argv", ["tool", str(self.dxf), "--out", str(self.out)]), \
+                redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(nr.main(), 2)
+            self.assertEqual(json.loads(output.getvalue())["status"], "UNVERIFIED")
+        self.assertFalse(self.out.exists())
 
     def test_native_receipt(self):
         ss = rs.sheet_scan

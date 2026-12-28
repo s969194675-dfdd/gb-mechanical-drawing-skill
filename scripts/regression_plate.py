@@ -238,6 +238,163 @@ class PlateTests(unittest.TestCase):
         self.assertEqual(result["status"],"NO_LAYOUT")
         draw.dim_linear.assert_not_called()
 
+    def _projected(self):
+        import plate_binding as pb
+        self.tables["LAYER"].append(entity("LAYER",{2:pb.CENTER,6:"CENTER2"}))
+        for i,e in enumerate(self.entities[:5]):
+            self.change(e,5,"profile"+str(i))
+        self.change(self.entities[6],24,100)
+        self.change(self.blocks["*L"][4],20,100)
+        def line(handle,x,y,u,v):
+            return entity("LINE",{5:handle,8:pb.CENTER,10:x,20:y,11:u,21:v})
+        self.entities.extend([line("bridge",120,99,120,113),line("cross",120,113,120,127),
+                              line("other",113,120,127,120)])
+        self.frame = {"top":[100,100,200,160]}
+
+    def _bound(self):
+        import plate_binding as pb
+        snap = SimpleNamespace(layers=pi.parse_layer_table(self.tables),
+                               normalized=SimpleNamespace(tables=self.tables,entities=self.entities,
+                                                          blocks=self.blocks))
+        return pb._assign(snap,self.intent,self.read(),"top",{"dxf":"sample"},self.frame)
+
+    def test_linked_center(self):
+        self._projected()
+        self.assertIn("X.low",self.read()["missing"])
+        result = self._bound()
+        self.assertFalse(result["issues"])
+        row = next(x for x in result["observations"] if x["handle"]=="L")
+        self.assertEqual(row["equivalence"]["witness"],["bridge","cross"])
+        self.assertEqual(row["equivalence"]["center_mm"],[120,120])
+
+    def test_broken_bridge(self):
+        self._projected()
+        self.change(self.entities[-3],21,112.999)
+        self.assertIn("X.low",self._bound()["missing"])
+
+    def test_missing_cross(self):
+        self._projected()
+        self.entities.pop()
+        self.assertIn("X.low",self._bound()["missing"])
+
+    def test_hidden_bridge(self):
+        self._projected()
+        for code,val in ((60,1),(67,1),(6,"CONTINUOUS"),(31,0.1)):
+            old = copy.deepcopy(self.entities[-3])
+            self.change(self.entities[-3],code,val)
+            self.assertIn("X.low",self._bound()["missing"])
+            self.entities[-3] = old
+
+    def test_multiple_centers(self):
+        self._projected()
+        self.model["holes"].append((20.,40.,4.))
+        self.intent = pi.plate_intent("plate.step",[100,100])
+        self.entities.append(entity("CIRCLE",{5:"second",8:OUTLINE,10:120,20:140,40:4}))
+        self.assertNotIn("X.low",self._bound()["missing"])
+        self.change(self.entities[-3],21,147)
+        self.assertIn("X.low",self._bound()["missing"])
+
+    def test_wrong_center(self):
+        import plate_binding as pb
+        self._projected()
+        self.model["holes"].append((20.,40.,4.))
+        intent = pi.plate_intent("plate.step",[100,100])
+        lines = [("a",(120,133),(120,161)),("b",(113,140),(127,140))]
+        self.assertIsNone(pb._equivalent(intent,intent["dimensions"][1],
+                          [100,160],[120,160],[120,170],lines,[]))
+
+    def test_ambiguous_bridge(self):
+        self._projected()
+        self.entities.append(copy.deepcopy(self.entities[-3]))
+        self.change(self.entities[-1],5,"extra")
+        self.assertIn("X.low",self._bound()["missing"])
+
+    def test_projected_ink(self):
+        self._projected()
+        self.change(self.blocks["*L"][4],20,120)
+        self.assertIn("UNVERIFIED_DIMENSION_LINES L",self._bound()["issues"])
+
+    def test_projected_display(self):
+        self._projected()
+        self.change(self.blocks["*L"][0],1,"25")
+        self.assertIn("DISPLAY_MISMATCH L",self._bound()["issues"])
+
+    def test_projected_override(self):
+        self._projected()
+        self.change(self.entities[6],1,"20")
+        self.assertIn("OVERRIDE_OR_REFERENCE L",self._bound()["issues"])
+
+    def test_cross_view(self):
+        self._projected()
+        self.frame["front"] = [100,190,200,200]
+        self.change(self.entities[6],24,190)
+        self.assertIn("NO_UNIQUE_VIEW L",self._bound()["issues"])
+
+    def test_bridge_other_view(self):
+        self._projected()
+        self.frame["front"] = [100,80,200,95]
+        self.change(self.entities[-3],20,94)
+        self.assertIn("X.low",self._bound()["missing"])
+
+    def _projection(self, origin=None, denom=1, stale=False, overlap=False):
+        import plate_binding as pb
+        views = [dict(view="top",scale=1,offset=[103,104])]
+        src = dict(dxf="a",step="b",pdf="c")
+        row = dict(**views[0],status="PASS_SCOPED",cut_at=None,dxf_sha256="a",
+                   step_sha256="x" if stale else "b",pdf_sha256="c",
+                   result=dict(ok=True,window_mm=[99,99,201,161]))
+        rows = [row]
+        if overlap:
+            views.append(dict(view="front",scale=1,offset=[103,110]))
+            rows.append(dict(row,**views[-1],result=dict(ok=True,window_mm=[99,109,201,121])))
+        intent = dict(self.intent,origin=origin or [100,100],scale_denom=denom)
+        return pb._frames(intent,"top",views,rows,src,[-3,-4,0,97,56,10])
+
+    def test_bound_origin(self):
+        self.assertEqual(self._projection()["top"],[100,100,200,160])
+        with self.assertRaisesRegex(ValueError,"origin"):
+            self._projection(origin=[100.001,100])
+
+    def test_bound_scale(self):
+        with self.assertRaisesRegex(ValueError,"scale"):
+            self._projection(denom=2)
+
+    def test_bound_digest(self):
+        with self.assertRaisesRegex(ValueError,"unverified projection"):
+            self._projection(stale=True)
+
+    def test_bound_overlap(self):
+        with self.assertRaisesRegex(ValueError,"overlap"):
+            self._projection(overlap=True)
+
+    def test_center_other_view(self):
+        self._projected()
+        self.frame["front"] = [210,100,220,160]
+        self.change(self.entities[-1],11,212)
+        self.assertIn("X.low",self._bound()["missing"])
+
+    def test_projected_y(self):
+        self._projected()
+        self.change(self.entities[8],14,100)
+        self.change(self.blocks["*B"][4],10,100)
+        self.change(self.entities[-1],10,99)
+        rows = self._bound()["observations"]
+        self.assertEqual(rows[-1]["equivalence"]["center_mm"],[120,120])
+        self.assertFalse(rows[-1]["issues"])
+
+    def test_opposite_edge(self):
+        import plate_binding as pb
+        dim = self.intent["dimensions"][2]
+        def match(x):
+            return pb._equivalent(self.intent,dim,[x,100],[x,160],[90,160],[],[])
+        self.assertEqual(match(100)["method"],"OPPOSITE_EDGE")
+        self.assertIsNone(match(100.001))
+
+    def test_projected_hole_removed(self):
+        self._projected()
+        self.entities.remove(self.hole)
+        self.assertIn("X.low",self._bound()["missing"])
+
 
 if __name__ == "__main__":
     unittest.main()

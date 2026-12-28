@@ -1,5 +1,5 @@
 """Read-only GB/T template discovery from DXF entities, dimension blocks and their print PDF."""
-from _common import read_json as _read_json, sha
+from _common import drawing_no, print_json, strict_json, sha
 import argparse
 from collections import Counter
 import json
@@ -17,7 +17,7 @@ from shapely.errors import GEOSException
 import audit_gb_drawing as audit
 import drawing_profile as dp
 import sheet_normalize as sn
-from release_gate import title_candidates
+from release_gate import title_candidates, verified_title
 from drawing_io import blocks as blocks, with_blocks, open_pdf, read_sheet
 from collision_index import conflicts
 
@@ -126,6 +126,46 @@ def merge_views(view_boxes):
     return sorted([[round(n,3) for n in b] for b in bounds if b[2]-b[0]>=4 and b[3]-b[1]>=4])
 
 
+def load_native_receipt(path):
+    """An explicit file cannot silently turn into an estimate."""
+    native = strict_json(path)
+    if not isinstance(native, dict) or not isinstance(native.get("sheets"), list):
+        raise ValueError("invalid native receipt")
+    return native
+
+
+def native_boxes(path, code, ents, native):
+    """Validate one matching readback and its complete model-space MTEXT evidence."""
+    printed = path.with_suffix(".pdf")
+    # Older training sessions store a short exercise key, e.g. P01.
+    def matches(key):
+        return isinstance(key, str) and (code == key or (
+            re.fullmatch(r"[A-Z][0-9]+", key) and drawing_no(key) == code))
+    rows=[r for r in native['sheets'] if matches(r['code'])]
+    if len(rows)!=1 or rows[0]['readonly_reopen'] is not True:
+        raise ValueError('missing or ambiguous native record')
+    r=rows[0]
+    for candidate in (path,printed,path.with_suffix('.dwg')):
+        if sha(candidate)!=r['sha256'][candidate.name]:
+            raise ValueError('stale native record: '+candidate.name)
+    boxes=r['labels']
+    expected=[e['tags'] for e in ents if e['kind']=='MTEXT' and not int(get(e['tags'],67,0))]
+    if (not isinstance(boxes,dict) or not boxes or len(boxes)!=len(expected)
+            or set(boxes)!={get(t,5) for t in expected}):
+        raise ValueError('incomplete native MTEXT set')
+    for t in expected:
+        rect=boxes[get(t,5)]
+        if not isinstance(rect,list) or len(rect)!=4 or not all(
+                type(v) in (float,int) and math.isfinite(v) for v in rect):
+            raise ValueError('invalid native text bounds')
+        x0,y0,x1,y1=rect
+        if not (x0<x1 and y0<y1):
+            raise ValueError('invalid native text bounds')
+        if not box(*rect).buffer(.05).covers(Point(xy(t))):
+            raise ValueError('native bounds disagree with insertion point')
+    return boxes
+
+
 def recognize(path, *, need_pdf=True, native=None, parsed_blocks=None, profile=None, layout_name=None, normalized=None, pdf_document=None):
     path=Path(path)
     if path.suffix.lower()!='.dxf':
@@ -154,9 +194,10 @@ def recognize(path, *, need_pdf=True, native=None, parsed_blocks=None, profile=N
             if len(pdf)!=1 or audit.detect_paper(pdf[0].rect.width*25.4/72,pdf[0].rect.height*25.4/72)!=paper:
                 raise ValueError('paper and PDF disagree')
             a,b=title_candidates(path,printed,paper,parsed_dxf=parsed,pdf_document=pdf,profile=prof)
-        if len(a)!=1 or a!=b:
-            raise ValueError('title not unique or print identity mismatch')
-        code=a[0]
+        code=verified_title(a,b,prof)
+    elif prof.is_default_gb_skill:
+        a,_=title_candidates(path,None,paper,parsed_dxf=parsed,profile=prof)
+        code=verified_title(a,None,prof)
     else:
         tx0,ty0,tx1,ty1=title.bounds
         dn_col_x=tx0+(tx1-tx0)*0.65
@@ -175,30 +216,7 @@ def recognize(path, *, need_pdf=True, native=None, parsed_blocks=None, profile=N
         if len(a)!=1:
             raise ValueError('missing or ambiguous title')
         code=a[0]
-    boxes={}
-    if native is not None:
-        rows=[r for r in native['sheets'] if code == r['code'] or code.endswith('-'+r['code'])]
-        if len(rows)!=1 or rows[0]['readonly_reopen'] is not True:
-            raise ValueError('missing or ambiguous native record')
-        r=rows[0]
-        for candidate in (path,printed,path.with_suffix('.dwg')):
-            if sha(candidate)!=r['sha256'][candidate.name]:
-                raise ValueError('stale native record: '+candidate.name)
-        boxes=r['labels']
-        expected=[e['tags'] for e in ents if e['kind']=='MTEXT' and not int(get(e['tags'],67,0))]
-        if (not isinstance(boxes,dict) or not boxes or len(boxes)!=len(expected)
-                or set(boxes)!={get(t,5) for t in expected}):
-            raise ValueError('incomplete native MTEXT set')
-        for t in expected:
-            rect=boxes[get(t,5)]
-            if not isinstance(rect,list) or len(rect)!=4 or not all(
-                    type(v) in (float,int) and math.isfinite(v) for v in rect):
-                raise ValueError('invalid native text bounds')
-            x0,y0,x1,y1=rect
-            if not (x0<x1 and y0<y1):
-                raise ValueError('invalid native text bounds')
-            if not box(*rect).buffer(.05).covers(Point(xy(t))):
-                raise ValueError('native bounds disagree with insertion point')
+    boxes = {} if native is None else native_boxes(path, code, ents, native)
     assembly=bool(bom is not None and any(prof.entity_has_role(e,'balloon',layer_table=ltab) for e in ents))
     if not prof.match_drawing_no(code) or (prof.is_default_gb_skill and re.search(r'(?:^|-)A\d+$',code) and not assembly):
         raise ValueError('unrecognized drawing number or missing assembly evidence')
@@ -491,12 +509,16 @@ if __name__=='__main__':
     args=ap.parse_args()
     try:
         prof=dp.profile_from_args(args)
-        native=_read_json(args.native_receipt) if args.native_receipt else None
+        try:
+            native=load_native_receipt(args.native_receipt) if args.native_receipt else None
+        except (OSError, ValueError, RecursionError) as exc:
+            print_json(dict(status="UNVERIFIED", checked=0, sheets={}, reason=str(exc)))
+            raise SystemExit(2) from None
         data=run(args.source,layout=args.layout,html_path=args.html,native=native,profile=prof,layout_name=args.layout_name)
     except (OSError,ValueError) as exc:
         ap.error(str(exc))
     if args.summary:
         data['sheets']={k:{n:v for n,v in row.items() if n in
             ('status','drawing_no','paper','mode','profile','unaudited_roles','reason','unhandled','findings')} for k,row in data['sheets'].items()}
-    print(json.dumps(data,ensure_ascii=False,allow_nan=False,indent=2))
+    print_json(data)
     raise SystemExit({'CLEAR_SCOPED':0,'REVIEW':1,'UNVERIFIED':2}[data['status']])

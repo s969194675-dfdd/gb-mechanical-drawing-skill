@@ -16,6 +16,7 @@ $d = "<your-drawings-dir>"
 $n = "<your-native-samples-dir>"
 python -B "$s/scripts/sheet_scan.py" $d --summary [--profile gb_skill|solidworks|caxa|autocad_iso|auto | --map custom.json]
 python -B "$s/scripts/sheet_normalize.py" $dxf
+# 已有单张原生三件套时可先用 native_receipt.py 采集，详见 review_sheet.md
 python -B "$s/scripts/sheet_scan.py" $n --native-receipt "$n/native_readback.json"
 python -B "$s/scripts/sheet_scan.py" $dxf --layout --html $newHtml
 # 导出带红框与编号的整页及局部放大 PNG（原生兼容 UTF-8 BOM）

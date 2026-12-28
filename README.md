@@ -3,10 +3,10 @@
 中文 | [English](README_EN.md) | [更新日志](CHANGELOG.md)
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/Version-v8.3.0-informational.svg)](pyproject.toml)
+[![Version](https://img.shields.io/badge/Version-v8.3.1-informational.svg)](pyproject.toml)
 [![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3776AB.svg)](pyproject.toml)
 [![Platforms](https://img.shields.io/badge/Platforms-macOS%20%C2%B7%20Linux%20%C2%B7%20Windows-lightgrey.svg)](pyproject.toml)
-[![Offline Regressions](https://img.shields.io/badge/Regressions-23%2F23%20groups%20(551%20tests)-brightgreen.svg)](scripts/run_regressions.py)
+[![Offline Regressions](https://img.shields.io/badge/Regressions-23%2F23%20groups%20(625%20tests)-brightgreen.svg)](scripts/run_regressions.py)
 [![CI](https://github.com/s969194675-dfdd/gb-mechanical-drawing-skill/actions/workflows/ci.yml/badge.svg)](https://github.com/s969194675-dfdd/gb-mechanical-drawing-skill/actions/workflows/ci.yml)
 
 **`gb-mechanical-drawing-skill`** 是面向 **GB/T 机械制图** 的开源 **Agent Skill + 确定性 Python 校验工具集**，覆盖「AutoCAD COM 出图 + STEP 三维校验 + 第三方 CAD 中立审图」全链路。核心审图与 21 组回归完全离线，支持 Codex CLI、Claude Code 与 Antigravity。
@@ -84,7 +84,7 @@ Agent 会按 [SKILL.md](SKILL.md) 任务路由自动串联脚本：
 以下用 `bash` 编写（Windows PowerShell 5.1 导出的 UTF-8 BOM 已由 `render_inspection.py` 原生兼容）：
 
 ```bash
-# 1. 离线核心回归（18/18 组，342 项）；启用 OCP 改 --all（23/23 组，551 项）
+# 1. 离线核心回归（18/18 组，416 项）；启用 OCP 改 --all（23/23 组，625 项）
 python -B scripts/run_regressions.py --no-ocp
 
 # 2. 单图只读审图（默认 gb_skill，第三方图用 --profile auto 或 --map <profile.json>）
@@ -102,8 +102,9 @@ python -B scripts/brep_summary.py path/to/part.step && python -B scripts/hlr_dum
 
 ---
 
-## 最新动态（v8.3.0 / v8.2.0 / v8.1.2 / v8.1.1 / v8.1.0 / v8.0.2 / v8.0.1 / v8.0.0）
+## 最新动态（v8.3.1 / v8.3.0 / v8.2.0 / v8.1.2 / v8.1.1 / v8.1.0 / v8.0.2 / v8.0.1 / v8.0.0）
 
+- **v8.3.1** 用 `native_receipt.py` 从已有三件套[采集原生文字回执](references/review_sheet.md)，供布局审查使用。需要 Windows 和空闲的 AutoCAD。支持在综合审图中显式[绑定孔面视图](references/plate_intent.md)。
 - **v8.3.0** 新增[矩形通孔板单面线性尺寸专项](references/plate_intent.md)，按 STEP 核对漏标与假标，支持实测字宽和有限轨道避让。
 - **v8.2.0** 单次审图复用解析结果，补充孔壁射线判定、无遮挡隐藏弧与人工确认的筋板剖面线方案，抽离 21 个绘图宏。
 - **v8.1.2** 补充相交孔连通证据、原生文字回执和 24 个隔离规则变异。

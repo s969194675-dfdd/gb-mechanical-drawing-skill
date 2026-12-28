@@ -430,6 +430,149 @@ class ReleaseRegression(unittest.TestCase):
         self.assertFalse(any(c["pair"] == "Top-Left (宽相等)" for c in checks))
 
 
+class ArrowEvidence(unittest.TestCase):
+    def setUp(self):
+        from types import SimpleNamespace
+        import fitz
+        import dimension_print as ar
+        self.ar = ar
+        self.page = SimpleNamespace(rotation=0,rect=fitz.Rect(0,0,600,400))
+        self.paths = []
+
+        def entity(kind, values):
+            return dict(kind=kind,tags=list(values.items()))
+
+        def vector(points, filled):
+            pts = [fitz.Point(x*ar.PT,400-y*ar.PT) for x,y in points]
+            self.paths.append(dict(type="fs" if filled else "s",width=0 if filled else .25*ar.PT,
+                color=ar.BLACK, fill=ar.BLACK if filled else None,stroke_opacity=1,
+                fill_opacity=1,dashes="[] 0",layer="", rect=fitz.Rect(
+                    min(v.x for v in pts),min(v.y for v in pts),max(v.x for v in pts),max(v.y for v in pts)),
+                items=[("l",p,q) for p,q in zip(pts,pts[1:])]))
+
+        layer = ar.LAYER
+        tables = dict(LAYER=[entity("LAYER",{2:layer,6:"CONTINUOUS",370:25})],
+                      DIMSTYLE=[entity("DIMSTYLE",{2:"TEST",41:3})],
+                      BLOCK_RECORD=[entity("BLOCK_RECORD",{2:"*D1",5:"AF"})])
+        dim = entity("DIMENSION",{5:"D1",2:"*D1",3:"TEST",8:layer,70:32,42:40,
+                                  10:60,20:20,13:20,23:30,14:60,24:30})
+        self.block = []
+        def part(kind,points):
+            data = {5:str(len(self.block)+1),8:"Defpoints" if kind=="POINT" else layer,330:"AF"}
+            for i,(x,y) in enumerate(points):
+                data[10+i],data[20+i]=x,y
+            self.block.append(entity(kind,data))
+        for line in [[(20,30),(20,18)],[(60,30),(60,18)],[(23,20),(57,20)]]:
+            part("LINE",line)
+            vector(line,False)
+        for x,y in ((23,20),(57,60)):
+            tri = [(x,19.5),(x,20.5),(y,20)]
+            part("SOLID",tri+[tri[-1]])
+            vector(tri+[tri[0]],True)
+        for anchor in ((20,30),(60,30),(60,20)):
+            part("POINT",[anchor])
+        part("MTEXT",[(40,23)])
+        self.norm = SimpleNamespace(normalized=False,space_mode="model_1to1",tables=tables,
+            entities=[dim],blocks={"*D1":self.block},block_bases={"*D1":(0.,0.)})
+
+    def collect(self, ink=True):
+        with patch.object(self.ar,"Ink") as probe:
+            probe.return_value.at.return_value = ink
+            return self.ar.linear_heads(self.page,self.paths,[3,4],self.norm)
+
+    def test_pair(self):
+        row, = self.collect()
+        self.assertEqual(row["dimension"],"D1")
+        self.assertEqual([h["path_index"] for h in row["heads"]],[3,4])
+
+    def test_foreign_fill(self):
+        self.paths.append(copy.deepcopy(self.paths[3]))
+        self.paths[-1]["layer"]="symbol"
+        self.assertFalse(self.collect())
+
+    def test_wrong_record(self):
+        for part in self.block:
+            part["tags"] = [(k,"FF" if k==330 else v) for k,v in part["tags"]]
+        self.assertFalse(self.collect())
+
+        # Both handles can exist yet refer to the opposite block.
+        self.norm.blocks["*D2"] = [dict(kind="LINE",tags=[(330,"AF")])]
+        self.norm.tables["BLOCK_RECORD"].append(dict(kind="BLOCK_RECORD",tags=[(2,"*D2"),(5,"FF")]))
+        self.assertFalse(self.collect())
+
+    def test_missing_record(self):
+        self.norm.tables["BLOCK_RECORD"].clear()
+        self.assertFalse(self.collect())
+
+    def test_aliased_record(self):
+        self.norm.tables["BLOCK_RECORD"].append(dict(kind="BLOCK_RECORD",tags=[(2,"*D2"),(5,"AF")]))
+        self.assertFalse(self.collect())
+
+    def test_masked_head(self):
+        # A missing arrow centroid must reject both heads even when all lines print.
+        with patch.object(self.ar,"Ink") as probe:
+            probe.return_value.at.side_effect = lambda pt,r: abs(pt[0]-22) > .1 or abs(pt[1]-20) > .1
+            self.assertFalse(self.ar.linear_heads(self.page,self.paths,[3,4],self.norm))
+
+    def test_no_ink(self):
+        self.assertFalse(self.collect(ink=False))
+
+    def test_tagged(self):
+        self.paths[3]["layer"]="unknown"
+        self.assertFalse(self.collect())
+
+    def test_no_witness(self):
+        self.paths[1]["items"]=[]
+        self.assertFalse(self.collect())
+
+    def test_duplicate_rail(self):
+        self.paths.append(copy.deepcopy(self.paths[2]))
+        self.assertFalse(self.collect())
+
+    def test_dashed(self):
+        self.paths[2]["dashes"]="[5 2] 0"
+        self.assertFalse(self.collect())
+
+    def test_wrong_size(self):
+        self.norm.tables["DIMSTYLE"][0]["tags"]=[(2,"TEST"),(41,2)]
+        self.assertFalse(self.collect())
+
+    def test_transformed(self):
+        self.norm.block_bases["*D1"]=(.1,0)
+        self.assertFalse(self.collect())
+
+    def test_mixed_owners(self):
+        self.block[4]["tags"]=[(k,"DE" if k==330 else v) for k,v in self.block[4]["tags"]]
+        self.assertFalse(self.collect())
+
+    def test_shared(self):
+        other = copy.deepcopy(self.norm.entities[0])
+        other["tags"]=[(k,"D2" if k==5 else v) for k,v in other["tags"]]
+        self.norm.entities.append(other)
+        self.assertFalse(self.collect())
+
+    def test_wrong_parent(self):
+        d=self.norm.entities[0]
+        d["tags"]=[(k,31 if k==23 else v) for k,v in d["tags"]]
+        self.assertFalse(self.collect())
+
+    def test_non_dimension(self):
+        self.norm.entities.append(copy.deepcopy(self.block[3]))
+        self.assertFalse(self.collect())
+
+    def test_wrong_tip(self):
+        self.block[3]["tags"]=[(k,26 if k in (12,13) else v) for k,v in self.block[3]["tags"]]
+        self.assertFalse(self.collect())
+
+    def test_wrong_weight(self):
+        self.paths[0]["width"] *= 2
+        self.assertFalse(self.collect())
+
+    def test_missing_block(self):
+        self.norm.blocks.clear()
+        self.assertFalse(self.collect())
+
+
 if __name__ == "__main__":
     if len(sys.argv) == 3:
         ReleaseRegression.external_directory = Path(sys.argv[1]).resolve()

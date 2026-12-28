@@ -2095,6 +2095,15 @@ def audit_pair(
             pdf_doc._drawing_paths = {}
         page = _audit_print(ents, expected_paper, issues, mode, pdf_doc, prof)
 
+        if prof.is_default_gb_skill and len(pdf_doc) == 1:
+            from release_gate import title_candidates, verified_title
+            dx, printed = title_candidates(dxf_path, pdf_path, page.paper, parsed_dxf=(tables, ents),
+                                           pdf_document=pdf_doc, profile=prof)
+            try:
+                verified_title(dx, printed, prof)
+            except ValueError as exc:
+                issues.append(f"TITLE_ID: {exc}")
+
         # Preserve raw INSERTs for the manifest and BOM checks. Expand only
         # the already-normalized, simple zero-base blocks for registration.
         plot_entities = ents

@@ -4,7 +4,7 @@ from contextlib import ExitStack
 from pathlib import Path
 import sys
 
-from _common import finite, strict_json, require
+from _common import print_json, finite, strict_json, require
 from sheet_snapshot import SheetSnapshot
 import audit_gb_drawing as audit
 import direct_diameter
@@ -39,10 +39,12 @@ def validate_checks(cfg):
         require("diameters" in cfg and finite(cfg["scale"]) > 0, "positive diameter scale required")
     if "plate_linear" in cfg:
         plate = cfg["plate_linear"]
-        require(isinstance(plate, dict) and set(plate) <= {"origin","scale_denom"},
-                "expected plate origin and optional scale_denom")
+        require(isinstance(plate, dict) and set(plate) <= {"origin","scale_denom","bind_view"},
+                "expected plate origin and optional scale_denom, bind_view")
         from plate_intent import _xy
         _xy(plate.get("origin"))
+        if "bind_view" in plate:
+            require(plate["bind_view"] in ("top","front"), "invalid plate binding")
         require(finite(plate.get("scale_denom",1)) > 0, "positive scale denominator required")
     for key in cfg.keys() - {"scale","plate_linear"}:
         require(cfg[key] and isinstance(cfg[key], dict if key == "leaders" else list), key)
@@ -154,7 +156,7 @@ def review(path, *, step=None, profile="auto", mapping=None, layout=None, checks
         def printed():
             paper = audit.detect_paper(doc[0].rect.width*25.4/72, doc[0].rect.height*25.4/72)
             require(paper is not None, "unsupported PDF paper size")
-            result = pdf_outline_evidence(pdf, paper, pdf_document=doc, profile=prof)
+            result = pdf_outline_evidence(pdf, paper, pdf_document=doc, profile=prof, normalized=norm)
             if result["status"] != "PASS":
                 r.flag("print", result["rule_id"], result["reason"])
             if result.get("unclassified_strokes"):
@@ -164,9 +166,7 @@ def review(path, *, step=None, profile="auto", mapping=None, layout=None, checks
         def scan():
             native = None
             if native_receipt is not None:
-                native = strict_json(native_receipt)
-                require(isinstance(native, dict) and isinstance(native.get("sheets"), list),
-                        "invalid native receipt")
+                native = sheet_scan.load_native_receipt(native_receipt)
             result = sheet_scan.inspect_sheet(path, native=native, **shared)
             if native is not None:
                 require(result["native_labels"] > 0, "no verified MTEXT bounds")
@@ -266,11 +266,20 @@ def review(path, *, step=None, profile="auto", mapping=None, layout=None, checks
 
         if step:
             r.run("model", model)
+        bound = cfg.get("plate_linear",{}).get("bind_view")
+        intent = rows = None
         if "plate_linear" in cfg:
             def plate_linear():
+                nonlocal intent
                 from plate_intent import audit_plate
                 require(step is not None, "plate_linear requires STEP")
-                plate = audit_plate(step,path,snapshot=snapshot,**cfg["plate_linear"])
+                if bound:
+                    from plate_intent import _audit_plate
+                    params = dict(cfg["plate_linear"])
+                    del params["bind_view"]
+                    intent,plate = _audit_plate(step,path,snapshot=snapshot,**params)
+                else:
+                    plate = audit_plate(step,path,snapshot=snapshot,**cfg["plate_linear"])
                 require(plate["status"] in ("CLEAR_SCOPED", "REVIEW"), "unknown plate result")
                 start = len(r.findings)
                 for key in ("geometry", "missing"):
@@ -294,6 +303,21 @@ def review(path, *, step=None, profile="auto", mapping=None, layout=None, checks
             else:
                 r.checks["projection"]["status"] = "UNVERIFIED"
                 r.flag("projection", "MISSING_EVIDENCE", "投影核验需要 STEP、单页 PDF 和 views。", "warning")
+        if bound:
+            def binding():
+                require(intent is not None and rows and "result" in r.checks["plate_linear"],
+                        "missing intent or projection evidence")
+                from plate_binding import bind
+                evidence = bind(snapshot, intent, r.checks["plate_linear"]["result"],
+                                bound, cfg["views"], rows)
+                points = {e["handle"]:e["points_mm"][0] for e in evidence["assignments"]
+                          if e["points_mm"]}
+                for issue in evidence["issues"]:
+                    point = points.get(issue.partition(" ")[2])
+                    loc = {"xy_mm":point} if point else {}
+                    r.flag("plate_binding", "BINDING", issue, **loc)
+                return evidence
+            r.run("plate_binding",binding)
         result = r.finish()
         result["coverage_gaps"] = [dict(check=k, status=val["status"])
                                    for k, val in r.checks.items()
@@ -333,16 +357,16 @@ def main():
             data, page = review(args.dxf, step=args.step, profile=args.profile or "auto",
                                 mapping=args.profile_map, layout=args.layout_name,
                                 checks=args.checks, html=bool(args.html), native_receipt=args.native_receipt)
-        text = encode(data)
+        text = encode(data) if args.out else None
         if args.html:
             save_new(args.html, page)
         if args.out:
             save_new(args.out, text)
         else:
-            print(text, end="")
+            print_json(data)
         return 0 if args.init_profile else int(data["status"] != "CLEAR_SCOPED")
     except Exception as exc:
-        print(encode(dict(status="ERROR", error=f"{type(exc).__name__}: {exc}")), file=sys.stderr)
+        print_json(dict(status="ERROR", error=f"{type(exc).__name__}: {exc}"), stream=sys.stderr)
         return 2
 
 

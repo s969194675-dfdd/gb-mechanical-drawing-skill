@@ -80,7 +80,7 @@ def _point_at(points, t):
     return points[0]
 
 
-def pdf_outline_evidence(pdf_path, paper, *, pdf_document=None, profile=None):
+def pdf_outline_evidence(pdf_path, paper, *, pdf_document=None, profile=None, normalized=None):
     """Presence guard only: actual outline-layer vectors plus printed ink samples."""
     prof = dp.resolve_profile(profile)
     w, h, left, other = audit.PAPER_DIMS[paper]
@@ -101,7 +101,16 @@ def pdf_outline_evidence(pdf_path, paper, *, pdf_document=None, profile=None):
             return dict(evidence, status="FAIL", reason="NOT_SINGLE_PAGE")
         page = doc[0]
         ctr = collections.Counter()
-        paths, pdf_mode, bands, unclassified = dp.pdf_vectors(page, prof)
+        unknown = []
+        paths, pdf_mode, bands, unclassified = dp.pdf_vectors(page, prof, unknown_indices=unknown)
+        if (unclassified >= 2 and normalized is not None and prof.is_default_gb_skill
+                and pdf_mode == "mixed_ocg" and not normalized.normalized):
+            from dimension_print import linear_heads
+            pairs = linear_heads(page, paths, unknown, normalized)
+            if pairs:
+                evidence["raw_unclassified_strokes"] = unclassified
+                evidence["linear_dimension_pairs"] = pairs
+                unclassified -= sum(len(pair["heads"]) for pair in pairs)
         tb_w = float(prof.titleblock.get("width_mm", 180.0))
         small = paper in ("A4", "A4V")
         tb_h = float(prof.titleblock.get("a4_height_mm", 32.0) if small else prof.titleblock.get("height_mm", 56.0))
@@ -174,7 +183,7 @@ def title_slot(paper, *, profile=None):
 
 def clean_text(s):
     s = re.sub(r"\\[A-Za-z][^;]*;", "", s)
-    return re.sub(r"\s+", "", s.replace("{", "").replace("}", "")).upper()
+    return s.replace("{", "").replace("}", "").strip().upper()
 
 
 def title_candidates(dxf, pdf, paper, *, parsed_dxf=None, pdf_document=None, profile=None):
@@ -189,6 +198,8 @@ def title_candidates(dxf, pdf, paper, *, parsed_dxf=None, pdf_document=None, pro
 
     def add_strict(target, raw):
         raw = clean_text(raw)
+        if not prof.is_default_gb_skill:
+            raw = re.sub(r"\s+", "", raw)
         if raw:
             target.add(raw)
 
@@ -218,6 +229,10 @@ def title_candidates(dxf, pdf, paper, *, parsed_dxf=None, pdf_document=None, pro
                         add_smart(a_entries, raw_txt, px)
                     else:
                         add_strict(a_strict, raw_txt)
+    if pdf is None:
+        if not prof.is_default_gb_skill:
+            raise ValueError("DXF-only slot extraction requires gb_skill")
+        return sorted(a_strict), []
     with open_pdf(pdf,pdf_document) as doc:
         if len(doc) != 1:
             raise ValueError("sheet PDF must have exactly one page")
@@ -270,6 +285,16 @@ def title_candidates(dxf, pdf, paper, *, parsed_dxf=None, pdf_document=None, pro
     if any_in_tb:
         return dp.select_drawing_no_candidates(a_entries), dp.select_drawing_no_candidates(b_entries)
     return sorted(a_strict), sorted(b_strict)
+
+
+def verified_title(dxf_codes, pdf_codes, profile):
+    """Require one complete number from the title field, independent of the filename."""
+    if len(dxf_codes) != 1 or (pdf_codes is not None and dxf_codes != pdf_codes):
+        raise ValueError("title not unique or print identity mismatch")
+    code = dxf_codes[0]
+    if not profile.match_drawing_no(code):
+        raise ValueError("unrecognized drawing number for active profile")
+    return code
 
 
 def _no_duplicate_keys(pairs):
@@ -414,7 +439,7 @@ def check_sheet(dxf, pdf, row, caxa=False, *, section=None, profile=None, layout
     with open_pdf(pdf) as doc:
         doc._drawing_paths = {}
         dx, printed = title_candidates(dxf, pdf, row["paper"], parsed_dxf=parsed, pdf_document=doc, profile=prof)
-        ink = pdf_outline_evidence(pdf, row["paper"], pdf_document=doc, profile=prof)
+        ink = pdf_outline_evidence(pdf, row["paper"], pdf_document=doc, profile=prof, normalized=norm_dxf)
         if ink["status"] != "PASS":
             findings.append(f"{ink['rule_id']}: {ink['status']} {ink['reason']}")
         if dx != [number]:

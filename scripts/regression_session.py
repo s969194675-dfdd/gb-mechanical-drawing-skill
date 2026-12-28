@@ -189,6 +189,193 @@ class CadIsolation(unittest.TestCase):
                 pass
         self.app.Quit.assert_called_once()
 
+    def test_native_capture_idle_and_shutdown(self):
+        import native_receipt as nr
+        path = self.out.with_name("trusted.dwg")
+        path.touch()
+        active = self.app.ActiveDocument
+        self.app.Documents.Open.return_value = active
+        active.ReadOnly, active.FullName = True, str(path.resolve())
+        active.ModelSpace.Count = 1
+        item = active.ModelSpace.Item.return_value
+        item.ObjectName, item.Handle, item.TextString = "AcDbMText", "AB", "GB-P01"
+        item.GetBoundingBox.return_value = ((1,2,0), (4,5,0))
+        text = {}
+        with patch.dict(sys.modules, {"cad_session": self.cad}):
+            result = nr._read(path, text)
+        self.assertEqual(text, {"AB":"GB-P01"})
+        self.assertEqual(result["labels"], {"AB":[1,2,4,5]})
+        self.app.Documents.Open.assert_called_once_with(str(path.resolve()), True)
+        active.Close.assert_called_once_with(False)
+        self.app.Quit.assert_called_once()
+        self.cad.pythoncom.CoUninitialize.assert_called_once()
+        self.app.Documents.Add.assert_not_called()
+
+    def test_native_capture_exclusivity(self):
+        import native_receipt as nr
+        self.tasklist.return_value = b'"acad.exe","123"'
+        with patch.dict(sys.modules, {"cad_session": self.cad}), \
+                self.assertRaisesRegex(RuntimeError, "already active"):
+            nr._read(Path("test.dwg"), {})
+        self.cad.com.DispatchEx.assert_not_called()
+        self.cad.pythoncom.CoInitialize.assert_not_called()
+
+    def _capture(self):
+        import native_receipt as nr
+        with patch.dict(sys.modules, {"cad_session": self.cad}):
+            return nr._read(Path("test.dwg"), {})
+
+    def _blank(self):
+        doc = self.app.ActiveDocument
+        doc.Saved, doc.FullName, doc.ModelSpace.Count = True, "", 0
+        doc.GetVariable.return_value = 0
+        self.app.Documents.Count = 1
+        doc.Close.side_effect = lambda save: setattr(self.app.Documents, "Count", 0)
+        return doc
+
+    def test_capture_blank(self):
+        doc = self._blank()
+        with patch.object(self.cad, "_readback", return_value={"labels": {}}) as read:
+            self._capture()
+            read.assert_called_once()
+        doc.Close.assert_called_once_with(False)
+        self.app.Quit.assert_called_once()
+
+    def test_capture_unsafe(self):
+        for change in ("name", "dirty", "titled", "objects", "unsaved", "many"):
+            with self.subTest(change=change):
+                doc = self._blank()
+                doc.GetVariable.side_effect = lambda k: int((k, change) in
+                    (("DBMOD", "dirty"), ("DWGTITLED", "titled")))
+                if change == "name":
+                    doc.FullName = "other.dwg"
+                if change == "objects":
+                    doc.ModelSpace.Count = 1
+                if change == "unsaved":
+                    doc.Saved = False
+                if change == "many":
+                    self.app.Documents.Count = 2
+                with self.assertRaises(ValueError) as ctx:
+                    self._capture()
+                self.assertIn("startup document", str(ctx.exception.__notes__))
+                doc.Close.assert_not_called()
+                self.app.Quit.assert_not_called()
+                self.app.Documents.Open.assert_not_called()
+
+    def test_capture_window_changed(self):
+        with patch.object(self.cad, "_readback", side_effect=lambda *a, **kw:
+                          setattr(self.app, "HWND", 902)), self.assertRaisesRegex(ValueError, "window"):
+            self._capture()
+        self.app.Quit.assert_not_called()
+
+    def test_capture_pid_changed(self):
+        self.cad.win32process.GetWindowThreadProcessId.side_effect = [(1,99),(1,101),(1,101)]
+        with patch.object(self.cad, "_readback"), self.assertRaisesRegex(ValueError, "window"):
+            self._capture()
+        self.app.Quit.assert_not_called()
+
+    def test_capture_visible(self):
+        self.app.Visible = True
+        with self.assertRaisesRegex(ValueError, "visibility"):
+            self._capture()
+        self.app.Quit.assert_not_called()
+        self.app.Documents.Open.assert_not_called()
+
+    def test_capture_temporary_lookup(self):
+        import native_receipt as nr
+        from unittest.mock import PropertyMock
+        app = SimpleNamespace()
+        class Window:
+            HWND = 901
+            Documents = app
+            GetAcadState = MagicMock()
+            Visible = PropertyMock(side_effect=[AttributeError("Visible"), False])
+        app.Count = 0
+        self.assertEqual(nr._state(self.cad, Window(), 99), (901, 0))
+        self.cad.time.sleep.assert_called_once()
+
+    def test_capture_missing_lookup(self):
+        import native_receipt as nr
+        with self.assertRaises(AttributeError):
+            nr._state(self.cad, SimpleNamespace(HWND=901), 99)
+        self.assertTrue(1 < self.cad.time.sleep.call_count <= 24)
+
+    def test_capture_unexpected_document(self):
+        with patch.object(self.cad, "_readback", side_effect=lambda *a, **kw:
+                          setattr(self.app.Documents, "Count", 1)), self.assertRaises(ValueError) as ctx:
+            self._capture()
+        self.assertIn("post-readback", str(ctx.exception.__notes__))
+        self.app.ActiveDocument.Close.assert_not_called()
+        self.app.Quit.assert_not_called()
+
+    def test_delayed_readback_state(self):
+        self.app.GetAcadState.side_effect = [AttributeError("GetAcadState"), SimpleNamespace(IsQuiescent=True)]
+        self.app.ActiveDocument.ReadOnly = True
+        self.app.ActiveDocument.FullName = str(self.out)
+        self.app.ActiveDocument.ModelSpace.Count = 0
+        self.cad._readback(self.app, self.out)
+        self.app.Documents.Open.assert_called_once_with(str(self.out.resolve()), True)
+
+    def test_missing_readback_state(self):
+        self.app.GetAcadState.side_effect = AttributeError("GetAcadState")
+        with self.assertRaises(AttributeError):
+            self.cad._readback(self.app, self.out)
+        self.assertEqual(self.app.GetAcadState.call_count, 35)
+        self.app.Documents.Open.assert_not_called()
+
+    def _returned_document(self):
+        self.out.touch()
+        for doc in (self.app.Documents.Open.return_value, self.app.ActiveDocument):
+            doc.ReadOnly, doc.FullName, doc.ModelSpace.Count = True, str(self.out), 0
+        return self.app.Documents.Open.return_value
+
+    def test_wrong_open_path(self):
+        doc = self._returned_document()
+        other = self.out.with_name("other.dwg")
+        other.touch()
+        doc.FullName = str(other)
+        with self.assertRaisesRegex(RuntimeError, "Documents.Open identity"):
+            self.cad._readback(self.app, self.out, mtext={})
+        doc.Close.assert_not_called()
+        self.app.ActiveDocument.Close.assert_not_called()
+
+    def test_writable_open(self):
+        doc = self._returned_document()
+        doc.ReadOnly = False
+        with self.assertRaisesRegex(RuntimeError, "Documents.Open identity"):
+            self.cad._readback(self.app, self.out, mtext={})
+        doc.Close.assert_not_called()
+
+    def test_delayed_open_identity(self):
+        from unittest.mock import PropertyMock
+        original = self._returned_document()
+        class Opening:
+            ReadOnly = PropertyMock(side_effect=[AttributeError("ReadOnly"), True])
+            FullName, ModelSpace = original.FullName, original.ModelSpace
+            Regen, Close = MagicMock(), MagicMock()
+        doc = self.app.Documents.Open.return_value = Opening()
+        self.cad._readback(self.app, self.out, mtext={})
+        self.app.Documents.Open.assert_called_once_with(str(self.out.resolve()), True)
+        doc.Close.assert_called_once_with(False)
+        self.app.ActiveDocument.Close.assert_not_called()
+
+    def test_changed_active(self):
+        doc = self._returned_document()
+        self.app.ActiveDocument.FullName = "different.dwg"
+        with self.assertRaisesRegex(RuntimeError, "unexpected readback identity"):
+            self.cad._readback(self.app, self.out, mtext={})
+        doc.Close.assert_called_once_with(False)
+        self.app.ActiveDocument.Close.assert_not_called()
+
+    def test_native_capture_shutdown_failure(self):
+        import native_receipt as nr
+        self.app.Quit.side_effect = RuntimeError("quit failed")
+        with patch.dict(sys.modules, {"cad_session": self.cad}), \
+                patch.object(self.cad, "_readback", return_value={"labels":{}}), \
+                self.assertRaisesRegex(RuntimeError, "quit failed"):
+            nr._read(Path("test.dwg"), {})
+        self.cad.pythoncom.CoUninitialize.assert_called_once()
+
     def test_readback_resolves_relative_path(self):
         path = Path("sample.dwg")
         active = self.app.ActiveDocument

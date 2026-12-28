@@ -1566,13 +1566,13 @@ def pdf_uses_layer_mapping(path, profile):
     return bool(layer) and layer not in profile.pdf_style_layers
 
 
-def pdf_vectors(page, profile):
+def pdf_vectors(page, profile, *, unknown_indices=None):
     paths = pdf_paths(page)
     mode = _vector_mode(paths)
     bands = (None if mode == "ocg_layers" and not profile.pdf_style_layers
              else pdf_stroke_width_bands(page, profile, paths=paths))
     unmatched = 0
-    for p in paths:
+    for index, p in enumerate(paths):
         if p.get("type") not in ("s", "fs"):
             continue
         if pdf_uses_layer_mapping(p, profile):
@@ -1580,7 +1580,10 @@ def pdf_vectors(page, profile):
         else:
             matched = any(pdf_path_matches_role(p, profile, role, has_ocg=False, stroke_bands=bands)
                           for role in ("contour", "hidden", "thin"))
-        unmatched += int(not matched)
+        if not matched:
+            unmatched += 1
+            if unknown_indices is not None:
+                unknown_indices.append(index)
     return paths, mode, bands, unmatched
 
 

@@ -2,6 +2,7 @@
 Compare expected circle, native dimension endpoints, actual dimension-block graphics
 and plotted triangles. A shelf leader by itself cannot satisfy this check.
 """
+from _common import print_json
 import argparse
 import json
 import math
@@ -231,8 +232,8 @@ if __name__=='__main__':
         dp.add_profile_args(cli)
         a=cli.parse_args()
         out=check(a.dxf,json.loads(a.expected),scale=a.scale,profile=dp.profile_from_args(a),layout_name=a.layout_name)
-        print(json.dumps(out,indent=2,ensure_ascii=False,allow_nan=False))
+        print_json(out)
         raise SystemExit(int(out['status']!='PASS_DIRECT'))
     except (OSError, ValueError, RuntimeError, TypeError, KeyError, IndexError) as exc:
-        print(json.dumps({"status": "UNVERIFIED", "reason": str(exc)}, ensure_ascii=False))
+        print_json({"status": "UNVERIFIED", "reason": str(exc)})
         raise SystemExit(2)
