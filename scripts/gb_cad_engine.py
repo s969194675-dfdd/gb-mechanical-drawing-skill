@@ -621,6 +621,11 @@ class GBDrawing(GBDraftingMixin):
         finally:
             probe.Delete()
 
+    def place_round_dimensions(self, step, views, obstacles, *, budget=20000):
+        """Joint A3 flat disk layout on a fresh document. Supply any extra keepouts."""
+        from round_layout import place
+        return place(self, step, views, obstacles, budget=budget)
+
     def place_plate_dimensions(self, step, origin, frame, obstacles, scale_denom=1., **options):
         """Place scoped linear plate dimensions only, on a new working document."""
         from plate_layout import place

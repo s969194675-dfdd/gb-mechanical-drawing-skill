@@ -16,6 +16,8 @@ class CompleteTests(unittest.TestCase):
         self.addCleanup(base.doCleanups)
         base.setUp()
         base.model["through"] = 10.
+        base.model["bounds"] = [0,0,0,100,60,10]
+        base.model["sha256"] = "a"*64
         self.model = base.model
         self.change = base.change
         self.dims, self.blocks = base.entities, base.blocks
@@ -74,11 +76,11 @@ class CompleteTests(unittest.TestCase):
         norm.checked = lambda: norm
         self.snap = NS(normalized=norm, layers=pc.face.parse_layer_table(base.tables),
                        body=None, sources=dict(step="s",pdf="p",dxf="d"),
-                       fingerprints=dict(step="sample",dxf="d",pdf="p"),
+                       fingerprints=dict(step="a"*64,dxf="d",pdf="p"),
                        profile=NS(is_default_gb_skill=True, is_partial=False))
         self.views = [dict(view="top",offset=[100,100],scale=1),
                       dict(view="front",offset=[100,190],scale=1)]
-        self.rows = [dict(**v, status="PASS_SCOPED",cut_at=None,step_sha256="sample",
+        self.rows = [dict(**v, status="PASS_SCOPED",cut_at=None,step_sha256="a"*64,
                           dxf_sha256="d",pdf_sha256="p",result=dict(ok=True,window_mm=window))
                      for v,window in zip(self.views,[[99,99,201,161],[99,189,201,201]])]
         self.proof = dict(status="PASS_DIRECT",checks=[dict(handle="D",errors=[])],unmatched=[])

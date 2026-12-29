@@ -111,7 +111,7 @@ def bind(snapshot, intent, audit, requested, views, projections):
     return _assign(snapshot, intent, audit, requested, src, frames)
 
 
-def _frames(intent, requested, views, projections, src, xyz):
+def _frames(intent, requested, views, projections, src, xyz, *, projected=None):
     frames = {}
     for view, row in zip(views, projections, strict=True):
         name = view["view"]
@@ -125,7 +125,8 @@ def _frames(intent, requested, views, projections, src, xyz):
         j = 1 if name == "top" else 2
         frame = [x+s*xyz[0], y+s*xyz[j], x+s*xyz[3], y+s*xyz[j+3]]
         margin = view.get("margin", 1)
-        window = [v+direction*margin for v,direction in zip(frame,(-1,-1,1,1))]
+        footprint = frame if projected is None else projected[name]
+        window = [v+direction*margin for v,direction in zip(footprint,(-1,-1,1,1))]
         require(_close(window, row["result"]["window_mm"]), "projection window mismatch")
         if name == requested:
             require(abs(intent["scale_denom"]*s-1) <= 1e-9, "inconsistent scale")

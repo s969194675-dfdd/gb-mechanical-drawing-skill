@@ -6,6 +6,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ---
 
+## [Unreleased] - 8.3.4
+
+- A3 平盘联合排版、禁布区避让与外置节圆直径核验。
+- Joint disk dimension search and native external pitch diameter checks.
+
+### 8.3.3 (unreleased)
+
+- 新增同源三维孔标识、相交孔壁与斜孔证据、法兰孔阵和显式平盘双视图尺寸检查。保留旧版孔清单和独立布局审核。
+- Add opt-in feature identities, cylinder junctions, flange patterns and two-view disk dimension checks.
+
 ## [8.3.2] - 2026-12-29
 
 - 联合绘制通孔板孔面十字中心线、投影孔壁和共享轴线。专项检查原生中心线和打印点画线，缺失、偏移、线型错误或无打印证据均不得通过。

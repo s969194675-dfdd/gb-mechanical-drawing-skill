@@ -1,0 +1,223 @@
+"""Joint placement for the native A3 two-view disk template, in paper mm."""
+import math
+from functools import lru_cache
+from pathlib import Path
+
+from shapely.geometry import LineString, Point, Polygon, box
+from shapely.ops import unary_union
+
+from _common import finite, require, sha
+from dimension_layout import _box, _seq
+from plate_intent import EPS
+from round_dimensions import _targets
+from sheet_solver import _search
+
+FRAME = (25,5,415,292)
+TITLE = (235,5,415,61)
+GAP = .8
+
+
+def _span(number):
+    return f"{number:.2f}".rstrip("0").rstrip(".")
+
+
+def _linear(role, f, a, b, loc, vertical):
+    axis = int(vertical)
+    side = 1-axis
+    rail = loc[side]
+    sign = 1 if rail>a[side] else -1
+    def point(x, y):
+        return (y,x) if vertical else (x,y)
+    low,high = a[axis],b[axis]
+    mid = (low+high)/2
+    pitch = role=="pitch"
+    width = 3.5*len(_span(f["diameter"]))+(6 if pitch else 0)
+    if high-low < width+6:
+        return
+    segments = [LineString([p,point(p[axis],rail+sign*2.5)]) for p in (a,b)]
+    line = LineString([point(low,rail),point(high,rail)])
+    # The two 0.25 mm witness lines carry no arrowheads.
+    ink = unary_union(segments).buffer(.125).union(line.buffer(.52))
+    text = box(*point(mid-width/2,rail+(-7 if vertical else 0)),
+               *point(mid+width/2,rail+(0 if vertical else 7)))
+    yield (dict(anchor=f["id"],value_mm=f["diameter"],a=a,b=b,loc=loc,
+                vertical=vertical,override="%%c<>" if pitch else None),
+           ink,text)
+
+
+def _diameter(role, f, k, angle, length, count):
+    x,y = f["center"]
+    radius = f["diameter"]*k/2
+    prefix = f"{count}×" if count>1 else ""
+    width = 4+3.5*len(prefix+_span(f["diameter"]))
+    theta = math.radians(angle)
+    u,v = math.cos(theta),math.sin(theta)
+    def point(along, across=0):
+        return (x+along*u-across*v,y+along*v+across*u)
+    # Bracket both automatic and explicitly extended native leader positions.
+    end = radius+length
+    near = end-width/2-1
+    far = end+width/2+7
+    text = Polygon([point(t,s) for t,s in ((near,-6),(far,-6),(far,6),(near,6))])
+    rail = LineString([point(-radius-6),point(far)]).buffer(.52)
+    return (dict(anchor=f["id"],value_mm=f["diameter"],center=[x,y],radius=radius,
+                 angle=angle,leader=length,override=prefix+"<>" if prefix else None),
+            rail,text)
+
+
+def _choices(role, group, center, radius, front, k):
+    x,y = center
+    f = group[0]
+    if role=="thickness":
+        left,bottom,right,top = front
+        for offset in (16,24,32):
+            for side,sign in ((right,1),(left,-1)):
+                yield from _linear(role,f,(side,bottom),(side,top),(side+sign*offset,top),True)
+    elif role=="pitch":
+        d = f["diameter"]*k/2
+        for offset in (15,23,31):
+            for sign in (-1,1):
+                yield from _linear(role,f,(x-d,y),(x+d,y),(x,y+sign*(radius+offset)),False)
+                yield from _linear(role,f,(x,y-d),(x,y+d),(x-sign*(radius+offset),y),True)
+    elif role=="member":
+        for tilt in (-15,15,0,-30,30):
+            for member in group:
+                u,v = member["center"]
+                angle = math.degrees(math.atan2(v-y,u-x))+tilt
+                if abs(math.remainder(angle,90))<10:
+                    continue
+                reach = (radius-math.hypot(u-x,v-y))/math.cos(math.radians(tilt))
+                length = reach-member["diameter"]*k/2+15
+                yield _diameter(role,member,k,angle,length,len(group))
+    else:
+        angles = [110,70,155,25,120,60,140,40,100,80,165,15,130,50,150,30]
+        if role=="center":
+            angles = angles[1:]+angles[:1]
+        for extra in (0,8):
+            for flip in (0,180):
+                for angle in angles:
+                    length = (15 if role=="outer" else 10)+extra
+                    yield _diameter(role,f,k,flip+angle,length,1)
+
+
+def _layout(groups, front, k, obstacles, budget):
+    require(type(budget) is int and budget>0,"positive integer budget required")
+    frame = box(*FRAME).buffer(-GAP)
+    reserved = unary_union([box(*TITLE)]+[box(*_box(o,"keepout")) for o in _seq(obstacles,"keepouts")])
+    outer = groups["outer"][0]
+    center = outer["center"]
+    x,y = center
+    radius = k*outer["diameter"]/2
+    disk = Point(center).buffer(radius+3, quad_segs=64)
+    edge = box(*front)
+    axes = [LineString([(x-radius-3,y),(x+radius+3,y)]),
+            LineString([(x,y-radius-3),(x,y+radius+3)])]
+    holes = {f["id"]:Point(f["center"]).buffer(k*f["diameter"]/2, quad_segs=48)
+             for f in groups.get("member",())}
+    # Only concentric contour chords may meet; a pitch diameter is external.
+    domain = {}
+    available = all(frame.covers(shape) and shape.distance(reserved)>=GAP
+                    for shape in (disk,edge.buffer(3)))
+    for role,group in groups.items():
+        candidates = domain[role] = []
+        if not available:
+            continue
+        for spec,rail,text in _choices(role,group,center,radius,front,k):
+            mark = rail.union(text)
+            if not frame.covers(mark) or mark.distance(reserved)<GAP:
+                continue
+            if role!="thickness" and mark.distance(edge)<GAP+3:
+                continue
+            if role!="center" and text.distance(disk)<GAP:
+                continue
+            if role=="center":
+                limit = groups.get("pitch",groups["outer"])[0]["diameter"]*k/2
+                if text.distance(Point(center)) < spec["radius"]+GAP:
+                    continue
+                if not Point(center).buffer(limit-GAP).covers(text) or any(
+                        text.distance(line)<GAP for line in axes):
+                    continue
+            if role=="thickness" and (text.distance(edge)<GAP or mark.distance(disk)<GAP):
+                continue
+            if role=="member" and "center" in groups:
+                hub = groups["center"][0]["diameter"]*k/2
+                if rail.distance(Point(center)) < hub+GAP:
+                    continue
+            if any(key!=spec["anchor"] and mark.distance(hole)<GAP for key,hole in holes.items()):
+                continue
+            spec["envelope"] = list(text.exterior.coords)[:-1]
+            candidates.append((spec,rail,text))
+    @lru_cache(maxsize=32768)
+    def conflicts(a,i,b,j):
+        p,r,t = domain[a][i]
+        q,s,u = domain[b][j]
+        if min(t.distance(u),t.distance(s),u.distance(r))<GAP:
+            return True
+        if {a,b}=={"outer","center"}:
+            return abs(math.remainder(p["angle"]-q["angle"],180))<20
+        return r.distance(s)<GAP
+    sizes = {role:len(rows) for role,rows in domain.items()}
+    result = _search({key:range(n) for key,n in sizes.items()},conflicts,budget)
+    result["candidates"] = sizes
+    result["placements"] = {key:domain[key][idx][0] for key,idx in result.pop("chosen").items()}
+    return result
+
+
+def plan(step, views, obstacles, *, budget=20000):
+    """Dry run; validate the STEP and both projection frames before searching."""
+    import ocp_core as oc
+    import round_intent
+    from feature_catalog import catalog
+    step = Path(step)
+    source = sha(step)
+    body = oc.shape(step)
+    require(source==sha(step),"STEP changed during import")
+    inv = catalog(body,source)
+    model = round_intent.plan(body,inv)
+    require(model["flat_audit_supported"],"unsupported disk")
+    frames = {}
+    for view in _seq(views,"views",2):
+        require(isinstance(view,dict) and set(view)=={"view","offset","scale"},"invalid view")
+        x,y = (finite(v) for v in _seq(view["offset"],"offset",2))
+        frames[view["view"]] = (x,y,finite(view["scale"]))
+    require(set(frames)=={"top","front"},"need top and front")
+    x,y,k = frames["top"]
+    u,v,other = frames["front"]
+    require(k>0 and other==k and abs(x-u)<=EPS,"need aligned equal scales")
+    low,high = model["profile"][0]["low_mm"],model["profile"][0]["high_mm"]
+    def project(p):
+        return [x+p[0]*k,y+p[1]*k]
+    groups = _targets(model,{b["id"]:b for b in inv["bores"]},project)
+    cx,cy = groups["outer"][0]["center"]
+    radius = model["outer_mm"]*k/2
+    front = [cx-radius,v+low*k,cx+radius,v+high*k]
+    require(front[1]>cy+radius+6,"edge view must be above disk")
+    groups["thickness"] = [dict(id=model["id"],diameter=model["thickness_mm"])]
+    require(all(abs(g[0]["diameter"]-round(g[0]["diameter"],2))<=EPS for g in groups.values()),
+            "two decimal nominal required")
+    result = _layout(groups,front,k,obstacles,budget)
+    result.update(source_sha256=source,scale=k)
+    return result
+
+
+def place(draw, step, views, obstacles, *, budget=20000):
+    """Search first. Discard the working document on any native emission error."""
+    require(draw.paper=="A3" and draw.font_profile=="ttf_fangsong","A3 FangSong required")
+    zones = list(_seq(obstacles,"keepouts"))+list(getattr(draw,"_section_keepouts",()))
+    result = plan(step,views,zones,budget=budget)
+    if result["status"]!="OK":
+        return result
+    require(sha(step)==result["source_sha256"],"STEP changed after planning")
+    scale = 1/result["scale"]
+    # Plot the mixed-font GDT label last to keep preceding OCG assignments intact.
+    for key in ("outer","center","member","thickness","pitch"):
+        p = result["placements"].get(key)
+        if p is None:
+            continue
+        if "radius" in p:
+            dim = draw.dim_diametric(p["center"],p["radius"],p["angle"],p["leader"],scale,p["override"])
+        else:
+            dim = draw.dim_linear(p["a"],p["b"],p["loc"],scale,vertical=p["vertical"],
+                                  text_override=p["override"])
+        p["handle"] = str(dim.Handle)
+    return result

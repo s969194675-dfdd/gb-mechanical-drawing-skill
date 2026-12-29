@@ -4,7 +4,7 @@ description: >-
   用 AutoCAD COM 绘制 GB/T 机械零件图与装配图，提取并校验 STEP 三视图、剖视及可见边，执行 DWG/DXF/PDF 国标审图、第三方 CAD 图层自动识别、红框视觉复核与批量交付预检。
 ---
 
-# 机械制图与复核 v8.3.2
+# 机械制图与复核 v8.3.4
 
 按任务路由按需读文档，禁止预读无关说明。问及某线意义时，先定图号、页码、视图与跨视图对应再解释；未经要求保留原图。
 
@@ -27,6 +27,8 @@ description: >-
 - **先定依据再绘制**：确定版本、mm（左下原点）、图幅、第一角、剖面与 100% 打印；图模冲突列两边数值不伪覆盖；同源驱动多视图，复杂特征用 [verify_3d_projection.py](scripts/verify_3d_projection.py) 预判并解析核薄壁/相切；仅空闲目录跑 [gb_cad_engine.py](scripts/gb_cad_engine.py)（保存会覆盖），离线检查不启 CAD，勿导未审阅构建脚本。
 
 - **矩形通孔板**：双视图定位、孔径和板厚需显式请求 [plate_complete](references/plate_intent.md)，默认不检查。
+
+- **孔与盘件**：[特征编号、法兰孔阵及盘件标注](references/feature_catalog.md)用 `--catalog` 与 `round_dimensions` 显式启用。[联合排版](references/round_layout.md)。
 
 ## 环境初始化与高频入口速查表
 

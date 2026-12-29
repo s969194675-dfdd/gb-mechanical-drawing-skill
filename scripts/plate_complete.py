@@ -54,7 +54,7 @@ def _attached(t, label, block, a, b, height):
     return False
 
 
-def _diameter(snapshot, doc, entity, features, diameter, scale, styles):
+def _diameter(snapshot, doc, entity, features, diameter, scale, styles, *, direct=None):
     """One direct native diameter, anchored to any one member of the entire grid."""
     t = dict(entity["tags"])
     a, b = _pt(t, 10), _pt(t, 15)
@@ -89,8 +89,9 @@ def _diameter(snapshot, doc, entity, features, diameter, scale, styles):
         return ["DIAMETER_OVERRIDE"], None
     if not _attached(t, label, block, a, b, height):
         return ["DIAMETER_DETACHED"], None
-    direct = dd.check(snapshot.sources["dxf"], [expected], scale=scale, profile=snapshot.profile,
-                      normalized=norm, pdf_document=doc)
+    if direct is None:
+        direct = dd.check(snapshot.sources["dxf"], [expected], scale=scale, profile=snapshot.profile,
+                          normalized=norm, pdf_document=doc)
     rows = direct["checks"]
     proof = dict(anchor=target["id"], direct=direct)
     if (direct["status"] != "PASS_DIRECT" or direct["unmatched"] or len(rows) != 1
@@ -163,6 +164,24 @@ def _printed(block, triangles, strokes):
     return True
 
 
+def dimension_tables(norm):
+    styles = {}
+    for e in norm.tables["DIMSTYLE"]:
+        _unique(e, {2,140,144})
+        name = dict(e["tags"])[2]
+        require(name not in styles, "duplicate dimension style")
+        styles[name] = e["tags"]
+    owners = {}
+    for record in norm.tables["BLOCK_RECORD"]:
+        _unique(record, {2,5})
+        tags = dict(record["tags"])
+        name = tags[2].upper()
+        require(name not in owners, "ambiguous block name")
+        owners[name] = tags[5]
+    require(len(set(owners.values())) == len(owners), "ambiguous block record")
+    return styles, owners
+
+
 def inspect(snapshot, config, views, rows, doc):
     norm = snapshot.normalized.checked()
     require(not norm.normalized and norm.space_mode == "model_1to1", "native model space required")
@@ -191,7 +210,9 @@ def inspect(snapshot, config, views, rows, doc):
     require(all(abs(x-round(x,2)) <= 1e-7 for x in (thickness,diameter)),
             "nominal not representable at two decimal places")
     features = intent["features"]
+    from feature_catalog import plate_ids
     report = dict(scope="PLATE_TWO_VIEW_NOMINAL", face=bound, scale=scale,
+                  feature_ids=plate_ids(model,features),
                   thickness=dict(view=other, value_mm=thickness),
                   diameter=dict(view=requested, value_mm=diameter, count=len(features),
                                 members=[f["id"] for f in features]), issues=[])
@@ -211,20 +232,7 @@ def inspect(snapshot, config, views, rows, doc):
         for rule in row["issues"]:
             report["issues"].append(dict(rule=rule, detail=row["kind"] + " " + ", ".join(row["members"]),
                                          location=dict(xy_mm=row["center"], handles=row.get("handles", []))))
-    styles = {}
-    for e in norm.tables["DIMSTYLE"]:
-        _unique(e, {2,140,144})
-        name = dict(e["tags"])[2]
-        require(name not in styles, "duplicate dimension style")
-        styles[name] = e["tags"]
-    owners = {}
-    for record in norm.tables["BLOCK_RECORD"]:
-        _unique(record, {2,5})
-        tags = dict(record["tags"])
-        name = tags[2].upper()
-        require(name not in owners, "ambiguous block name")
-        owners[name] = tags[5]
-    require(len(set(owners.values())) == len(owners), "ambiguous block record")
+    styles, owners = dimension_tables(norm)
     dims = {dict(e["tags"])[5]:e for e in norm.entities if e["kind"] == "DIMENSION"}
     require(dims.keys() == assignments.keys(), "incomplete assignment")
     refs = Counter(dict(e["tags"])[2].upper() for e in dims.values())

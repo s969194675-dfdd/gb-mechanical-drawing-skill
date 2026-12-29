@@ -34,7 +34,9 @@ HINT = {
 def validate_checks(cfg):
     require(isinstance(cfg, dict) and cfg, "non-empty checks object required")
     allowed = {"views", "diameters", "scale", "patterns", "through_holes", "leaders",
-               "plate_linear", "plate_complete"}
+               "plate_linear", "plate_complete", "round_dimensions"}
+    if "round_dimensions" in cfg:
+        require(cfg["round_dimensions"] is True, "round_dimensions must be true")
     require(not set(cfg) - allowed, "unknown checks keys")
     if "scale" in cfg:
         require("diameters" in cfg and finite(cfg["scale"]) > 0, "positive diameter scale required")
@@ -51,7 +53,7 @@ def validate_checks(cfg):
         if "bind_view" in plate:
             require(plate["bind_view"] in ("top","front"), "invalid plate binding")
         require(finite(plate.get("scale_denom",1)) > 0, "positive scale denominator required")
-    for key in cfg.keys() - {"scale","plate_linear","plate_complete"}:
+    for key in cfg.keys() - {"scale","plate_linear","plate_complete","round_dimensions"}:
         require(cfg[key] and isinstance(cfg[key], dict if key == "leaders" else list), key)
     for view in cfg.get("views", []):
         require(isinstance(view, dict) and not set(view) - {"view", "offset", "scale", "margin", "cut_at"},
@@ -86,7 +88,8 @@ class Report:
                          checks=self.checks, findings=self.findings)
 
     def flag(self, source, rule, message, severity="error", **detail):
-        fallback = ("分视图核对板面定位、孔组直径、厚度及打印证据。" if source == "plate_complete"
+        fallback = ("核对盘件外径、中心孔、节圆、孔组、厚度及双视图证据。" if source == "round_dimensions"
+                    else "分视图核对板面定位、孔组直径、厚度及打印证据。" if source == "plate_complete"
                     else "核对孔面与投影视图绑定、尺寸归属和引出路径。" if source == "plate_binding"
                     else "核对单视图矩形板的外形、孔心、尺寸端点及显示值。")
         self.findings.append(dict(source=source, rule=rule, severity=severity, message=str(message),
@@ -339,6 +342,16 @@ def review(path, *, step=None, profile="auto", mapping=None, layout=None, checks
                            **issue["location"])
                 return evidence
             r.run("plate_complete",complete)
+        if "round_dimensions" in cfg:
+            def round_check():
+                require(step is not None and doc is not None and rows,
+                        "round_dimensions requires STEP, single-page PDF and views")
+                from round_dimensions import inspect
+                result = inspect(snapshot, cfg["views"], rows, doc)
+                for issue in result["issues"]:
+                    r.flag("round_dimensions",issue["rule"],issue["detail"])
+                return result
+            r.run("round_dimensions",round_check)
         result = r.finish()
         result["coverage_gaps"] = [dict(check=k, status=val["status"])
                                    for k, val in r.checks.items()

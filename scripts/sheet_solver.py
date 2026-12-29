@@ -103,9 +103,6 @@ def solve(groups, frame, obstacles, *, gap=0.8, budget=20000, extension_origins=
             xs0, ys0, xs1, ys1 = zip(*(cb_map[i] for i in valid))
             g_boxes[gid] = (min(xs0), min(ys0), max(xs1), max(ys1))
 
-    if any(not d for d in domains.values()):
-        return {"status": "NO_LAYOUT", "chosen": {}, "explored": 0}
-
     def joint(a, b, k1, k2):
         # Only orthogonal extension lines starting at a registered common corner.
         if not extension_origins or a.geom_type != "LineString" or b.geom_type != "LineString":
@@ -136,6 +133,14 @@ def solve(groups, frame, obstacles, *, gap=0.8, budget=20000, extension_origins=
             pair_cache[key] = hit
         return hit
 
+    return _search(domains, conflicts, budget, lambda g, idx, u:
+                   _near(c_boxes[g][idx], g_boxes[u], gap))
+
+
+def _search(domains, conflicts, budget, near=None):
+    """Deterministic smallest-domain-first search with forward checking."""
+    if any(not d for d in domains.values()):
+        return {"status": "NO_LAYOUT", "chosen": {}, "explored": 0}
     explored, chosen, cur, stack = 0, {}, domains, []
     while cur:
         g = min(cur, key=lambda k: (len(cur[k]), k))
@@ -158,7 +163,7 @@ def solve(groups, frame, obstacles, *, gap=0.8, budget=20000, extension_origins=
                     continue
                 kept = (
                     ud
-                    if not _near(c_boxes[g][idx], g_boxes[u], gap)
+                    if near is not None and not near(g, idx, u)
                     else [j for j in ud if not conflicts(g, idx, u, j)]
                 )
                 if not kept:
@@ -170,4 +175,4 @@ def solve(groups, frame, obstacles, *, gap=0.8, budget=20000, extension_origins=
                 break
         else:
             return {"status": "NO_LAYOUT", "chosen": {}, "explored": explored}
-    return {"status": "OK", "chosen": {k: chosen[k] for k in groups}, "explored": explored}
+    return {"status": "OK", "chosen": {k: chosen[k] for k in domains}, "explored": explored}

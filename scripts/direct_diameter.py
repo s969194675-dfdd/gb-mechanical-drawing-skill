@@ -152,6 +152,11 @@ def _direction_ok(triangles, lines, a, b, tol):
 
 
 def check(path,expected,*,scale=1,profile=None, layout_name=None, normalized=None, pdf_document=None):
+    return _check(path,expected,scale=scale,profile=profile,layout_name=layout_name,
+                  normalized=normalized,pdf_document=pdf_document)
+
+
+def _check(path,expected,*,scale,profile,normalized,pdf_document,layout_name=None,pitch=None):
     path=Path(path)
     if (isinstance(scale,bool) or not isinstance(scale,(int,float))
             or not (scale>0 and math.isfinite(scale)) or not expected
@@ -172,7 +177,10 @@ def check(path,expected,*,scale=1,profile=None, layout_name=None, normalized=Non
         center=(x,y)
         r=d*scale/2
         errors=[]
-        circles=[t for t in source if math.dist(xy(t),center)<=EPS and abs(float(get(t,40))-r)<=EPS]
+        # A pitch circle is construction geometry, never a physical contour.
+        # Only the round-part adapter supplies a separately verified circle.
+        pool = [pitch] if pitch and math.dist(xy(pitch),center)<=EPS and abs(float(get(pitch,40))-r)<=EPS else source
+        circles=[t for t in pool if math.dist(xy(t),center)<=EPS and abs(float(get(t,40))-r)<=EPS]
         if len(circles)!=1 or any(int(get(t,i,0)) or not ltab.get(get(t,8,'0'),{}).get('printable',True)
                                    for t in circles for i in (60,67)):
             errors.append('MOUTH')
