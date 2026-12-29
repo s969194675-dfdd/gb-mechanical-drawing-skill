@@ -356,6 +356,33 @@ class GBDraftingMixin:
         self.line((c[0] - r - ext, c[1]), (c[0] + r + ext, c[1]), "04_细点画线_中心", ltscale=lts)
         self.line((c[0], c[1] - r - ext), (c[0], c[1] + r + ext), "04_细点画线_中心", ltscale=lts)
 
+    def plate_hole_projection(self, centers, radius, bottom, top):
+        """Draw equal through holes and their aligned thickness projection in paper mm.
+
+        Supply all face centers together. Rows in a column share one axis and two walls.
+        Draw the two rectangular outlines separately. Leave room for both
+        3 mm centerline extensions between adjacent holes and between views.
+        """
+        points = [checked_point(p, planar=True) for p in centers]
+        r = valid_radius(radius)
+        y0, y1 = checked_point((bottom, top))
+        xs = sorted({x for x, y in points})
+        ys = sorted({y for x, y in points})
+        if (not points or len(points) != len(set(points)) or y1 <= y0
+                or len(xs) > 2 or len(ys) > 2 or len(points) != len(xs)*len(ys)
+                or any(b-a <= 2*r+6+1e-5 for seq in (xs, ys) for a, b in zip(seq, seq[1:]))
+                or not (ys[-1]+r+6+1e-5 < y0 or ys[0]-r-6-1e-5 > y1)):
+            raise ValueError("invalid grid or insufficient centerline clearance")
+        for p in points:
+            self.circle(p, r)
+            self.circle_centerlines(p, r)
+        for x in xs:
+            for u in (x-r, x+r):
+                self.hidden_line((u, y0), (u, y1))
+            # Keep a long central dash and short strokes on thin plates.
+            factor = round(max(.09, min(.40, (y1-y0+6)/62)), 3)
+            self.line((x, y0-3), (x, y1+3), "04_细点画线_中心", ltscale=factor)
+
     def draw_view_title(self, title: str, xy, scale_str: str | None = None, height: float | None = None):
         """Draw GB/T 4458.1 section/detail view caption (e.g. 'A—A', 'Ⅰ', optional scale below)."""
         th = (3.5 if self.a4_compact else 5.0) if height is None else float(height)

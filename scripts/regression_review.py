@@ -144,6 +144,18 @@ class ReviewTests(unittest.TestCase):
         self.assertEqual(value,json.loads(self.out.read_text(encoding="utf8")))
         self.assertIn("∅",self.out.read_text(encoding="utf8"))
 
+    def test_complete_requires_binding(self):
+        for bad in ({"origin":[0,0]}, {"origin":[0,0],"bind_view":"left"},
+                    {"origin":[0,0],"bind_view":"top","diameter":8}):
+            with self.assertRaises(ValueError):
+                rs.validate_checks({"plate_complete":bad})
+
+    def test_complete_needs_evidence(self):
+        self.save({"plate_complete":{"origin":[10,20],"bind_view":"front"}})
+        report,_ = rs.review(self.dxf,checks=self.cfg)
+        self.assertEqual(report["checks"]["plate_complete"]["status"], "UNVERIFIED")
+        self.assertNotEqual(report["status"], "CLEAR_SCOPED")
+
     def test_plate_needs_evidence(self):
         self.save({"plate_linear":{"origin":[10,20]}})
         r,_ = rs.review(self.dxf,checks=self.cfg)

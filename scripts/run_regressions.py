@@ -34,6 +34,7 @@ GROUPS = [
     "integrity",
     "rules",
     "plate",
+    "complete",
 ]
 
 

@@ -6,6 +6,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ---
 
+## [8.3.2] - 2026-12-29
+
+- 联合绘制通孔板孔面十字中心线、投影孔壁和共享轴线。专项检查原生中心线和打印点画线，缺失、偏移、线型错误或无打印证据均不得通过。
+- Draw one projected axis per column of through holes and verify native centerlines and printed chain strokes in both views.
+
+- 增加独立的 `plate_complete`。按 STEP、两个同尺度投影、原生尺寸及 PDF 笔画复核矩形通孔板的定位、孔组直径和板厚。保留原有单面专项的审核范围和结果。
+- Add scoped checks for aligned top/front plate dimensions, including grouped diameter and edge thickness. No change to the default review scope.
+
 ## [8.3.1] - 2026-12-28
 
 - Distinguish tangency from penetration at inset rectangular text and zone corners for straight segments.

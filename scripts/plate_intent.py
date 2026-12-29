@@ -31,7 +31,10 @@ def _xy(point):
 
 def plate_intent(step, origin, scale_denom=1., *, snapshot=None):
     """Derive explicit edge and hole-centre distances. Never infer tolerances."""
-    model = _extract(step, snapshot)
+    return _from_model(_extract(step, snapshot), origin, scale_denom)
+
+
+def _from_model(model, origin, scale_denom):
     require(model["kind"] == "plate", "rectangular plate required")
     point = _xy(origin)
     denom = finite(scale_denom)

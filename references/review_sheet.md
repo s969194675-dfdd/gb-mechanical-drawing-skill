@@ -25,7 +25,7 @@ python -B "$s/scripts/review_sheet.py" part.dxf --profile gb_skill --step ring.s
 
 `diameters` 列出全部直接直径标注，每项为纸面圆心 x、y、实际直径和可选数量。顶层 `scale` 仅用于直径。可单独或合并传入发布清单单张图中的 `through_holes`、`leaders`、`patterns`。不要把整份发布清单作为 `--checks` 传入。原始模块的证据保存在 `checks.<模块>.result`。
 
-单面矩形板的线性尺寸完整性须显式配置 [plate_linear](plate_intent.md)。默认检查未覆盖此项。多视图可在该配置中加 `bind_view` 并同时提供 views，另查 checks.plate_binding。
+单面矩形板的线性尺寸完整性须显式配置 [plate_linear](plate_intent.md)。默认检查未覆盖此项。多视图可在该配置中加 `bind_view` 并同时提供 views，另查 checks.plate_binding。需要同时核验孔径与板厚时，单独请求 [plate_complete](plate_intent.md)，查看同名检查。
 
 ## 团队图层模板
 

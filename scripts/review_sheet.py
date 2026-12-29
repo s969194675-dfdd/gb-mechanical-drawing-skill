@@ -33,20 +33,25 @@ HINT = {
 
 def validate_checks(cfg):
     require(isinstance(cfg, dict) and cfg, "non-empty checks object required")
-    allowed = {"views", "diameters", "scale", "patterns", "through_holes", "leaders", "plate_linear"}
+    allowed = {"views", "diameters", "scale", "patterns", "through_holes", "leaders",
+               "plate_linear", "plate_complete"}
     require(not set(cfg) - allowed, "unknown checks keys")
     if "scale" in cfg:
         require("diameters" in cfg and finite(cfg["scale"]) > 0, "positive diameter scale required")
-    if "plate_linear" in cfg:
-        plate = cfg["plate_linear"]
+    for key in ("plate_linear", "plate_complete"):
+        if key not in cfg:
+            continue
+        plate = cfg[key]
         require(isinstance(plate, dict) and set(plate) <= {"origin","scale_denom","bind_view"},
                 "expected plate origin and optional scale_denom, bind_view")
         from plate_intent import _xy
         _xy(plate.get("origin"))
+        if key == "plate_complete":
+            require("bind_view" in plate, "plate_complete requires bind_view")
         if "bind_view" in plate:
             require(plate["bind_view"] in ("top","front"), "invalid plate binding")
         require(finite(plate.get("scale_denom",1)) > 0, "positive scale denominator required")
-    for key in cfg.keys() - {"scale","plate_linear"}:
+    for key in cfg.keys() - {"scale","plate_linear","plate_complete"}:
         require(cfg[key] and isinstance(cfg[key], dict if key == "leaders" else list), key)
     for view in cfg.get("views", []):
         require(isinstance(view, dict) and not set(view) - {"view", "offset", "scale", "margin", "cut_at"},
@@ -81,8 +86,11 @@ class Report:
                          checks=self.checks, findings=self.findings)
 
     def flag(self, source, rule, message, severity="error", **detail):
+        fallback = ("分视图核对板面定位、孔组直径、厚度及打印证据。" if source == "plate_complete"
+                    else "核对孔面与投影视图绑定、尺寸归属和引出路径。" if source == "plate_binding"
+                    else "核对单视图矩形板的外形、孔心、尺寸端点及显示值。")
         self.findings.append(dict(source=source, rule=rule, severity=severity, message=str(message),
-                                  suggestion=HINT.get(source, "核对单视图矩形板的外形、孔心、尺寸端点及显示值。"), **detail))
+                                  suggestion=HINT.get(source, fallback), **detail))
 
     def run(self, key, probe):
         start = len(self.findings)
@@ -318,6 +326,19 @@ def review(path, *, step=None, profile="auto", mapping=None, layout=None, checks
                     r.flag("plate_binding", "BINDING", issue, **loc)
                 return evidence
             r.run("plate_binding",binding)
+        if "plate_complete" in cfg:
+            def complete():
+                from plate_complete import inspect
+                require(step is not None and doc is not None and rows,
+                        "plate_complete requires STEP, single-page PDF and views")
+                evidence = inspect(snapshot, cfg["plate_complete"], cfg["views"], rows, doc)
+                require(evidence["status"] == ("REVIEW" if evidence["issues"] else "CLEAR_SCOPED"),
+                        "inconsistent plate evidence")
+                for issue in evidence["issues"]:
+                    r.flag("plate_complete", issue["rule"], issue["detail"],
+                           **issue["location"])
+                return evidence
+            r.run("plate_complete",complete)
         result = r.finish()
         result["coverage_gaps"] = [dict(check=k, status=val["status"])
                                    for k, val in r.checks.items()
