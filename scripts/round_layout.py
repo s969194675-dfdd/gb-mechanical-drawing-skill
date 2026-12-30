@@ -38,18 +38,24 @@ def _linear(role, f, a, b, loc, vertical):
     line = LineString([point(low,rail),point(high,rail)])
     # The two 0.25 mm witness lines carry no arrowheads.
     ink = unary_union(segments).buffer(.125).union(line.buffer(.52))
-    text = box(*point(mid-width/2,rail+(-7 if vertical else 0)),
-               *point(mid+width/2,rail+(0 if vertical else 7)))
+    # Include the mixed GDT / FangSong print box and the rail-side margin.
+    near,far = (-.25,7.5) if pitch else (0,7)
+    text = box(*point(mid-width/2,rail+(-far if vertical else near)),
+               *point(mid+width/2,rail+(-near if vertical else far)))
     yield (dict(anchor=f["id"],value_mm=f["diameter"],a=a,b=b,loc=loc,
                 vertical=vertical,override="%%c<>" if pitch else None),
            ink,text)
+
+
+def _label_width(diameter, prefix):
+    return 4+3.5*len(prefix+_span(diameter))
 
 
 def _diameter(role, f, k, angle, length, count):
     x,y = f["center"]
     radius = f["diameter"]*k/2
     prefix = f"{count}×" if count>1 else ""
-    width = 4+3.5*len(prefix+_span(f["diameter"]))
+    width = _label_width(f["diameter"],prefix)
     theta = math.radians(angle)
     u,v = math.cos(theta),math.sin(theta)
     def point(along, across=0):
@@ -58,7 +64,9 @@ def _diameter(role, f, k, angle, length, count):
     end = radius+length
     near = end-width/2-1
     far = end+width/2+7
-    text = Polygon([point(t,s) for t,s in ((near,-6),(far,-6),(far,6),(near,6))])
+    # Reserve the mixed-font printed quantity, symbol and number as one run.
+    half = 7.5 if role=="member" else 6
+    text = Polygon([point(t,s) for t,s in ((near,-half),(far,-half),(far,half),(near,half))])
     rail = LineString([point(-radius-6),point(far)]).buffer(.52)
     return (dict(anchor=f["id"],value_mm=f["diameter"],center=[x,y],radius=radius,
                  angle=angle,leader=length,override=prefix+"<>" if prefix else None),
@@ -87,7 +95,12 @@ def _choices(role, group, center, radius, front, k):
                 if abs(math.remainder(angle,90))<10:
                     continue
                 reach = (radius-math.hypot(u-x,v-y))/math.cos(math.radians(tilt))
-                length = reach-member["diameter"]*k/2+15
+                extra = 15
+                if len(group) in (10,12):
+                    width = _label_width(member["diameter"],f"{len(group)}×")
+                    # Include half the label, inset, axis overshoot, gap and reserve.
+                    extra = max(extra,width/2+1+3+GAP+1)
+                length = reach-member["diameter"]*k/2+extra
                 yield _diameter(role,member,k,angle,length,len(group))
     else:
         angles = [110,70,155,25,120,60,140,40,100,80,165,15,130,50,150,30]
@@ -112,8 +125,13 @@ def _layout(groups, front, k, obstacles, budget):
     edge = box(*front)
     axes = [LineString([(x-radius-3,y),(x+radius+3,y)]),
             LineString([(x,y-radius-3),(x,y+radius+3)])]
-    holes = {f["id"]:Point(f["center"]).buffer(k*f["diameter"]/2, quad_segs=48)
+    holes = {f["id"]:(Point(f["center"]),k*f["diameter"]/2)
              for f in groups.get("member",())}
+    # Full centre marks, including their 3 mm extensions. Do not route
+    # through the unprinted portion of a dash pattern.
+    cross = unary_union([LineString([(p.x-a*(u+3),p.y-b*(u+3)),
+                                     (p.x+a*(u+3),p.y+b*(u+3))])
+                         for p,u in holes.values() for a,b in ((1,0),(0,1))])
     # Only concentric contour chords may meet; a pitch diameter is external.
     domain = {}
     available = all(frame.covers(shape) and shape.distance(reserved)>=GAP
@@ -122,7 +140,16 @@ def _layout(groups, front, k, obstacles, budget):
         candidates = domain[role] = []
         if not available:
             continue
-        for spec,rail,text in _choices(role,group,center,radius,front,k):
+        def routes():
+            yield from _choices(role,group,center,radius,front,k)
+            if role=="pitch" and not candidates and "member" in groups:
+                from oblique_pitch import choices
+                yield from choices(groups,center,radius,k)
+                if not candidates:
+                    yield from choices(groups,center,radius,k,alternate=True)
+        for spec,rail,text in routes():
+            if role=="pitch" and holes and rail.distance(cross)<GAP+.125:
+                continue
             mark = rail.union(text)
             if not frame.covers(mark) or mark.distance(reserved)<GAP:
                 continue
@@ -139,11 +166,12 @@ def _layout(groups, front, k, obstacles, budget):
                     continue
             if role=="thickness" and (text.distance(edge)<GAP or mark.distance(disk)<GAP):
                 continue
-            if role=="member" and "center" in groups:
+            if role in ("member","pitch") and "center" in groups:
                 hub = groups["center"][0]["diameter"]*k/2
                 if rail.distance(Point(center)) < hub+GAP:
                     continue
-            if any(key!=spec["anchor"] and mark.distance(hole)<GAP for key,hole in holes.items()):
+            if any(key!=spec["anchor"] and mark.distance(point)<hole_radius+GAP
+                   for key,(point,hole_radius) in holes.items()):
                 continue
             spec["envelope"] = list(text.exterior.coords)[:-1]
             candidates.append((spec,rail,text))
@@ -208,14 +236,25 @@ def place(draw, step, views, obstacles, *, budget=20000):
     if result["status"]!="OK":
         return result
     require(sha(step)==result["source_sha256"],"STEP changed after planning")
+    if "witness" in result["placements"].get("pitch",{}):
+        from oblique_pitch import preflight
+        preflight(draw)
     scale = 1/result["scale"]
-    # Plot the mixed-font GDT label last to keep preceding OCG assignments intact.
+    # Keep the external pitch diameter last.
     for key in ("outer","center","member","thickness","pitch"):
         p = result["placements"].get(key)
         if p is None:
             continue
-        if "radius" in p:
+        if "witness" in p:
+            from oblique_pitch import emit
+            dim = emit(draw,p,scale)
+        elif "radius" in p:
             dim = draw.dim_diametric(p["center"],p["radius"],p["angle"],p["leader"],scale,p["override"])
+            # Replace the automatic FangSong glyph at the DIMPOST prefix.
+            # Adding it to the dynamic override instead would duplicate it.
+            dim.TextPrefix = draw._fmt("%%c")
+            dim.Update()
+            require(dim.TextPrefix==draw._fmt("%%c"),"native diameter prefix not confirmed")
         else:
             dim = draw.dim_linear(p["a"],p["b"],p["loc"],scale,vertical=p["vertical"],
                                   text_override=p["override"])

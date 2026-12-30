@@ -90,12 +90,29 @@ class Joint(unittest.TestCase):
                 self.assertGreaterEqual(Polygon(row["envelope"]).distance(box(*zone)),.8)
 
     def test_switch_member(self):
-        p = run([(230,128,290,200),(127,189,193,210)],n=6)["placements"]
-        self.assertIn("member",p)
-        self.assertNotEqual(p["member"]["anchor"],run(n=6)["placements"]["member"]["anchor"])
+        zones = [(230,128,290,200),(127,189,193,210)]
+        for n in (4,8,10,12):
+            p = run(zones,n=n)["placements"]
+            self.assertIn("member",p)
+            self.assertNotEqual(p["member"]["anchor"],run(n=n)["placements"]["member"]["anchor"])
+
+    def test_cross_blocks_previous_route(self):
+        # The former six-hole solution cut the extended local centre marks.
+        result = run([(230,128,290,200),(127,189,193,210)],n=6)
+        self.assertEqual(result["status"],"NO_LAYOUT")
+        self.assertEqual(result["candidates"]["pitch"],0)
+        self.assertFalse(result["placements"])
 
     def test_witness_width(self):
-        self.assertEqual(run(n=6)["status"],"OK")
+        from shapely.geometry import Point
+        # Ø90 at (160,120), vertical witness at x=115. A fallback route
+        # could otherwise mask an incorrectly thick conventional witness.
+        _,ink,_ = next(rl._linear("pitch",geometry(6)["pitch"][0],
+                                  (115,120),(205,120),(160,40),False))
+        self.assertAlmostEqual(ink.distance(Point(114,80)),.875)
+        result = run(n=4)
+        self.assertEqual(result["status"],"OK")
+        self.assertNotIn("witness",result["placements"]["pitch"])
 
     def test_budget(self):
         self.assertEqual(run(budget=1)["status"],"LIMIT")

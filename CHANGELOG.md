@@ -6,12 +6,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ---
 
-## [Unreleased] - 8.3.4
+## [8.3.5] - 2026-12-30
+
+- 平盘节圆外置尺寸增加转向和斜界线候选。检查孔组十字中心线、线宽、尺寸界线净距及打印证据。
+- Add rotated and oblique native pitch witnesses and check their clearance to printed bolt-hole centre marks.
+
+- 平盘模板统一使用原生动态尺寸和 GDT 直径前缀，核查标注块与打印文字。旧图的仿宋竖杆符号需复核。仅凭字体名不能保证跨软件还原。
+- Check native prefixes, FangSong numbers and printed GDT diameter symbols in the round template. Verify ambiguous PDF dimension paths against both native geometry and actual layer visibility.
+
+### Included from 8.3.4
 
 - A3 平盘联合排版、禁布区避让与外置节圆直径核验。
 - Joint disk dimension search and native external pitch diameter checks.
 
-### 8.3.3 (unreleased)
+### Included from 8.3.3
 
 - 新增同源三维孔标识、相交孔壁与斜孔证据、法兰孔阵和显式平盘双视图尺寸检查。保留旧版孔清单和独立布局审核。
 - Add opt-in feature identities, cylinder junctions, flange patterns and two-view disk dimension checks.

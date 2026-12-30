@@ -37,6 +37,7 @@ GROUPS = [
     "complete",
     "catalog",
     "round_layout",
+    "oblique",
     "passages",
 ]
 

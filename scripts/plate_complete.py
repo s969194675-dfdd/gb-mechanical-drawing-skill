@@ -30,7 +30,7 @@ def _thickness(frame, value, entity, norm, profile, sources):
                                                    else ["THICKNESS_NETWORK"])
 
 
-def _attached(t, label, block, a, b, height):
+def _attached(t, label, block, a, b, height, *, gdt=False):
     """The label projects onto the actual chord/extension, not just its infinite line."""
     p, anchor = _pt(label, 10), _pt(t, 11)
     length = math.dist(a, b)
@@ -41,7 +41,10 @@ def _attached(t, label, block, a, b, height):
         return (q[0]-a[0])*dx + (q[1]-a[1])*dy
     def across(q):
         return (q[1]-a[1])*dx - (q[0]-a[0])*dy
-    if not height/2-EPS <= abs(across(p)) <= height+EPS:
+    if gdt:
+        if not (abs(height-3.5)<=EPS and abs(abs(across(p))-3.5727183191)<=EPS):
+            return False
+    elif not height/2-EPS <= abs(across(p)) <= height+EPS:
         return False
     if abs(along(p)-along(anchor)) > EPS or not (_close(p, anchor) or abs(across(anchor)) <= EPS):
         return False
@@ -54,9 +57,11 @@ def _attached(t, label, block, a, b, height):
     return False
 
 
-def _diameter(snapshot, doc, entity, features, diameter, scale, styles, *, direct=None):
+def _diameter(snapshot, doc, entity, features, diameter, scale, styles, *, direct=None, gdt=False):
     """One direct native diameter, anchored to any one member of the entire grid."""
     t = dict(entity["tags"])
+    if gdt:
+        _unique({"tags":styles[t[3]]},{147})
     a, b = _pt(t, 10), _pt(t, 15)
     center = [(x+y)/2 for x,y in zip(a,b)]
     candidates = [f for f in features if _close(center, f["center"])]
@@ -87,7 +92,8 @@ def _diameter(snapshot, doc, entity, features, diameter, scale, styles, *, direc
     override = diameter_text(t.get(1, ""))
     if override not in ({prefix+"<>", prefix+"%%c<>"} if count > 1 else {"", "<>", "%%c<>"}):
         return ["DIAMETER_OVERRIDE"], None
-    if not _attached(t, label, block, a, b, height):
+    if (gdt and not abs(float(dict(styles[t[3]]).get(147,"nan"))-1)<=EPS
+            or not _attached(t, label, block, a, b, height, gdt=gdt)):
         return ["DIAMETER_DETACHED"], None
     if direct is None:
         direct = dd.check(snapshot.sources["dxf"], [expected], scale=scale, profile=snapshot.profile,

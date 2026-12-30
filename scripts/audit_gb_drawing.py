@@ -384,6 +384,7 @@ def _audit_print(ents, expected_paper, issues, mode, pdf_doc, profile: dp.Drawin
         return not (cx0 >= sx0 - pad and cx1 <= sx1 + pad and cy0 >= sy0 - pad and cy1 <= sy1 + pad)
 
     pdf_digit_spans = []
+    separated_runs = set()
     pdf_text_items_audited = 0
     seen_pdf_boxes = set()
     pdf_occlusion_hits: list[tuple[str, float, float]] = []
@@ -499,6 +500,7 @@ def _audit_print(ents, expected_paper, issues, mode, pdf_doc, profile: dp.Drawin
         for ln in blk["lines"]:
             ldir = ln.get("dir", (1.0, 0.0))
             is_oblique = abs(ldir[0]) > 0.08 and abs(ldir[1]) > 0.08
+            first_digit = len(pdf_digit_spans)
             for sp in ln["spans"]:
                 stxt = sp["text"].strip()
                 box = fitz.Rect(sp["bbox"]) * rot
@@ -533,6 +535,12 @@ def _audit_print(ents, expected_paper, issues, mode, pdf_doc, profile: dp.Drawin
                     obb_info=obb_info,
                     is_shx_vec=is_shx_span,
                 )
+            if is_oblique and len(pdf_digit_spans)==first_digit+2 and len(ln["spans"])==3:
+                # A mixed-font quantity and value share one baseline. Their
+                # axis-aligned boxes may overlap despite a separating strip.
+                from round_print import separated
+                if separated(ln):
+                    separated_runs.add((first_digit,first_digit+1))
 
     # Source 2: AutoCAD SHX text annotations (PDFSHX=1/2) — compute exact ink-tight glyph bbox from internal strokes!
     for annot in page.annots() or []:
@@ -575,6 +583,8 @@ def _audit_print(ents, expected_paper, issues, mode, pdf_doc, profile: dp.Drawin
     for i in range(len(pdf_digit_spans)):
         t1, a0, b0, a1, b1 = pdf_digit_spans[i]
         for j in range(i + 1, len(pdf_digit_spans)):
+            if (i,j) in separated_runs:
+                continue
             t2, c0, d0, c1, d1 = pdf_digit_spans[j]
             ox0, oy0 = max(a0 + 0.35, c0 + 0.35), max(b0 + 0.35, d0 + 0.35)
             ox1, oy1 = min(a1 - 0.35, c1 - 0.35), min(b1 - 0.35, d1 - 0.35)

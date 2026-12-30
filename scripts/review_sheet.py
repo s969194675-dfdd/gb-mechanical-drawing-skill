@@ -144,6 +144,17 @@ def review(path, *, step=None, profile="auto", mapping=None, layout=None, checks
             require(opened.is_pdf and len(opened) == 1 and not opened.needs_pass, "single readable PDF required")
             doc = opened
             doc._drawing_paths = {}
+            if cfg.get("round_dimensions") and prof.is_default_gb_skill:
+                from round_print import confirm_layer, LAYER
+                indices = confirm_layer(doc,norm)
+                if indices:
+                    # Only this review's private path list. Record every verified
+                    # association and leave other paths and the PDF untouched.
+                    r.data["dimension_ocg_verified"] = indices
+                    paths = list(doc._drawing_paths[0])
+                    for idx in indices:
+                        paths[idx] = dict(paths[idx],layer=LAYER)
+                    doc._drawing_paths[0] = paths
         except Exception as exc:
             r.flag("print", "PDF_UNAVAILABLE", exc, "warning")
             for key in ["print", "strict", "layout", *[k for k in cfg if k in HINT and k != "leaders"]]:

@@ -3,7 +3,7 @@
 [中文](README.md) | English | [Changelog](CHANGELOG.md)
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/Version-v8.3.4-informational.svg)](pyproject.toml)
+[![Version](https://img.shields.io/badge/Version-v8.3.5-informational.svg)](pyproject.toml)
 [![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3776AB.svg)](pyproject.toml)
 [![Platforms](https://img.shields.io/badge/Platforms-macOS%20%C2%B7%20Linux%20%C2%B7%20Windows-lightgrey.svg)](pyproject.toml)
 [![Offline Regressions](https://img.shields.io/badge/Regressions-23%2F23%20groups%20(625%20tests)-brightgreen.svg)](scripts/run_regressions.py)
@@ -102,8 +102,9 @@ python -B scripts/brep_summary.py path/to/part.step && python -B scripts/hlr_dum
 
 ---
 
-## What's New (`v8.3.4` / `v8.3.3` / `v8.3.2` / `v8.3.1` / `v8.3.0` / `v8.2.0` / `v8.1.2` / `v8.1.1` / `v8.1.0` / `v8.0.2` / `v8.0.1` / `v8.0.0`)
+## What's New (`v8.3.5` / `v8.3.3` / `v8.3.2` / `v8.3.1` / `v8.3.0` / `v8.2.0` / `v8.1.2` / `v8.1.1` / `v8.1.0` / `v8.0.2` / `v8.0.1` / `v8.0.0`)
 
+- **v8.3.5** [Bolt-circle routing, centre-mark clearance and diameter glyphs](references/round_layout.md).
 - **v8.3.4** [Joint A3 disk dimension planning with keepouts](references/round_layout.md).
 - **v8.3.3** [Source-bound features, bore junctions and disk dimensions](references/feature_catalog.md).
 - **v8.3.2** Opt in to [two-view plate checks](references/plate_intent.md) for face dimensions, grouped diameter and thickness.

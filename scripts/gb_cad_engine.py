@@ -152,7 +152,7 @@ def sanitize_gb_text(text: str, font_profile: str = "gbt_shx") -> str:
     """Normalize diameter symbol, hole symbols, and minus sign according to active font profile.
 
     - font_profile='gbt_shx' (gbenor.shx + gbcbig.shx, recommended for AutoCAD <-> CAXA CAD 2026 Plus):
-      Uses native AutoCAD/CAXA '%%c' (rendered as true round slashed ⌀ by gbenor.shx in BOTH MTEXT & DIMENSION!).
+      Uses the CAD control code '%%c' (verify both MTEXT and native dimensions in each target viewer).
     - font_profile='ttf_fangsong' (Windows FangSong TTF):
       Uses '{\\fgdt;n}' so FangSong MTEXT never degrades %%c into Greek vertical-stem φ.
     """

@@ -88,10 +88,9 @@ def _pitch_axis(t, target, scale):
     return None
 
 
-def _pitch_value(entity, block, style, axis, target, outer_radius, layers):
+def _pitch_label(entity, block, style, target, dist):
     t = dict(entity["tags"])
     value = target["diameter"]
-    rail = _pt(t,10)[1-axis]
     derived = endpoint_measurement(entity["tags"],0,style)
     labels = []
     for part in block:
@@ -101,26 +100,117 @@ def _pitch_value(entity, block, style, axis, target, outer_radius, layers):
     _unique({"tags":style},{147})
     if (len(labels)!=1 or diameter_text(t.get(1,""))!="%%c<>"
             or derived is None or not abs(derived-value)<=EPS
-            or not abs(float(t.get(42,"nan"))-value)<=EPS
-            or not abs(_pt(t,10)[axis]-_pt(t,14)[axis])<=EPS
-            or not abs(rail-target["center"][1-axis])>outer_radius+EPS):
+            or not abs(float(t.get(42,"nan"))-value)<=EPS):
         return False
     label = labels[0]
     settings = dict(style)
     height = float(settings.get(140,"nan"))
     pos = _pt(t,11)
-    dist = (pos[1-axis]-rail)*(-1 if axis else 1)
     # GB_FS with the embedded GDT glyph uses a taller line box than digits.
     # Only the measured A3 template offset is qualified for this mode.
     aligned = (abs(height-3.5)<=EPS and abs(float(settings.get(147,"nan"))-1)<=EPS
                and label.get(7)=="GB_FS" and abs(dist-3.5727183191)<=EPS)
     token = re.fullmatch(r"%%c([0-9]+(?:\.[0-9]+)?)",diameter_text(label[1]))
-    a,b = _pt(t,13),_pt(t,14)
     return bool(token and 3 not in label and abs(float(token[1])-value)<=EPS
                 and height>=2.5-EPS and abs(float(label[40])-height)<=EPS
-                and _close(pos,_pt(label,10)) and aligned
-                and min(a[axis],b[axis])<=pos[axis]<=max(a[axis],b[axis])
-                and _dimension_ink(block,t,layers,axis,a,b))
+                and _close(pos,_pt(label,10)) and aligned)
+
+
+def _pitch_value(entity, block, style, axis, target, outer_radius, layers):
+    t = dict(entity["tags"])
+    rail = _pt(t,10)[1-axis]
+    a,b = _pt(t,13),_pt(t,14)
+    pos = _pt(t,11)
+    dist = (pos[1-axis]-rail)*(-1 if axis else 1)
+    return (abs(_pt(t,10)[axis]-b[axis])<=EPS
+            and abs(rail-target["center"][1-axis])>outer_radius+EPS
+            and _pitch_label(entity,block,style,target,dist)
+            and min(a[axis],b[axis])<=pos[axis]<=max(a[axis],b[axis])
+            and _dimension_ink(block,t,layers,axis,a,b))
+
+
+def _inclined(t,target,k):
+    """Identify rotated axes and shifted oblique witnesses on actual antipodes."""
+    a,b = _pt(t,13),_pt(t,14)
+    diameter = k*target["diameter"]
+    mid = [(x+y)/2 for x,y in zip(a,b)]
+    if not (_close(mid,target["center"]) and abs(math.dist(a,b)-diameter)<=EPS):
+        return False
+    return (_pitch_axis(t,target,k) is None or
+            abs(sum((v-u)*(p-v) for u,v,p in zip(a,b,_pt(t,10))))>EPS*diameter)
+
+
+def _oblique_value(entity,block,style,targets,k):
+    """Reconstruct native A3 witness and head geometry from independent DXF evidence."""
+    from shapely.geometry import LineString, Point
+    t = dict(entity["tags"])
+    f = targets["pitch"][0]
+    members = targets["member"]
+    n = len(members)
+    if n not in (4,6,8,10,12) or int(t[70])!=32 or not _inclined(t,f,k):
+        return False
+    _unique(entity,{52})
+    a,b = _pt(t,13),_pt(t,14)
+    angle = math.radians(float(t.get(50,0)))
+    u,v = math.cos(angle),math.sin(angle)
+    length = k*f["diameter"]
+    if not _close([b[0]-a[0],b[1]-a[1]],[length*u,length*v]):
+        return False
+    # Coordinates along and normal to the dimension line, origin at first antipode.
+    def local(p):
+        dx,dy = p[0]-a[0],p[1]-a[1]
+        return [dx*u+dy*v,dy*u-dx*v]
+    peak,depth = local(_pt(t,10))
+    shift = peak-length
+    if abs(depth)<=targets["outer"][0]["diameter"]*k/2+EPS:
+        return False
+    slope = shift/depth
+    tilt = abs(math.degrees(math.atan(slope)))
+    primary = n>=8 and abs(tilt-(36 if n==10 else 45))<=EPS
+    extra = {6:(55,),10:(54,),12:(58,59,59.5)}.get(n,())
+    if not (tilt<=EPS or primary or any(abs(tilt-z)<=EPS for z in extra)):
+        return False
+    if not 2 <= 2.5*math.hypot(1,slope) <= 5:
+        return False
+    # Some native exports omit optional code 52. Strokes remain mandatory.
+    if 52 in t and not abs(math.remainder(float(t[52])-math.degrees(math.atan2(1,slope)),180))<=EPS:
+        return False
+    station,offset = local(_pt(t,11))
+    if (abs(station-shift-length/2)>EPS
+            or not _pitch_label(entity,block,style,f,offset-depth)):
+        return False
+    tip = depth+math.copysign(2.5,depth)
+    lines = [([p,0],[p+tip*slope,tip]) for p in (0,length)]
+    lines.append(([shift+3,depth],[peak-3,depth]))
+    heads = [(p,p+sign*3) for p,sign in ((shift,1),(peak,-1))]
+    for part in block:
+        d = dict(part["tags"])
+        if part["kind"]=="LINE":
+            p,q = [local(_pt(d,i)) for i in (10,11)]
+            hits = [pair for pair in lines if any(_close(p,m) and _close(q,o)
+                    for m,o in (pair,pair[::-1]))]
+            if len(hits)!=1:
+                return False
+            lines.remove(hits[0])
+        elif part["kind"]=="SOLID":
+            p,q,t1,t2 = [local(_pt(d,i)) for i in (10,11,12,13)]
+            hits = [(x,y) for x,y in heads if _close(t1,[x,depth]) and _close(t2,[x,depth])
+                    and _close([p[0],q[0]],[y,y])
+                    and _close(sorted([p[1],q[1]]),[depth-.5,depth+.5])]
+            if len(hits)!=1:
+                return False
+            heads.remove(hits[0])
+    if lines or heads:
+        return False
+    # Exact clearance to each hole, independent of the planner's polygonal buffers.
+    for target in [*members,*targets.get("center",[])]:
+        point = Point(local(target["center"]))
+        radius = k*target["diameter"]/2
+        for p in (0,length):
+            if LineString([(p,0),(p+tip*slope,tip)]).distance(point)<radius+.125+.8:
+                return False
+    return True
+
 
 
 def _assign(dims, targets, scale):
@@ -131,7 +221,8 @@ def _assign(dims, targets, scale):
         t = dict(entity["tags"])
         kind = int(t[70]) & 15
         if kind==0:
-            if "pitch" in targets and _pitch_axis(t,targets["pitch"][0],scale) is not None:
+            if "pitch" in targets and (_pitch_axis(t,targets["pitch"][0],scale) is not None
+                    or _inclined(t,targets["pitch"][0],scale)):
                 by_role["pitch"].append((handle,targets["pitch"][0]))
             else:
                 by_role["thickness"].append((handle,None))
@@ -260,6 +351,10 @@ def inspect(snapshot, views, rows, doc):
         if not pitch or not _pitch_print(doc,p["center"],radius):
             issue("PITCH_CIRCLE",p["id"])
     direct = None
+    from round_print import glyph, template_font
+    if not template_font(norm):
+        issue("ROUND_FONT","GB_FS")
+    gdt_handles = set()
     if all(len(assigned[key])==1 for key in targets):
         expected = []
         direct_keys = []
@@ -269,14 +364,25 @@ def inspect(snapshot, views, rows, doc):
                                  members=[m["id"] for m in group])
             entity = dims[handle]
             t = dict(entity["tags"])
+            if glyph(entity,norm.blocks[t[2]],doc):
+                gdt_handles.add(handle)
+            else:
+                issue("DIAMETER_GLYPH",handle)
             if key=="pitch" and int(t[70]) & 15 == 0:
                 axis = _pitch_axis(t,f,k)
                 block = norm.blocks[t[2]]
-                if not _pitch_value(entity,block,styles[t[3]],axis,f,k*model["outer_mm"]/2,snapshot.layers):
+                inclined = _inclined(t,f,k)
+                if inclined:
+                    if not _oblique_value(entity,block,styles[t[3]],targets,k):
+                        issue("PITCH_OBLIQUE",handle)
+                elif not _pitch_value(entity,block,styles[t[3]],axis,f,k*model["outer_mm"]/2,snapshot.layers):
                     issue("PITCH_LINEAR",handle)
                 if not native._printed(block,triangles,lines):
                     issue("PITCH_PRINT",handle)
-                evidence[key]["mode"] = "EXTERNAL_DIAMETER"
+                from pitch_marks import check_marks
+                for rule in check_marks(snapshot,doc,entity,block,targets["member"],k):
+                    issue(rule,handle)
+                evidence[key]["mode"] = "ROUTED_DIAMETER" if inclined else "EXTERNAL_DIAMETER"
                 continue
             direct_keys.append(key)
             expected.append([*f["center"],f["diameter"]]+([len(group)] if len(group)>1 else []))
@@ -288,7 +394,8 @@ def inspect(snapshot, views, rows, doc):
             group = targets[key]
             handle,f = assigned[key][0]
             single = dict(status=direct["status"],checks=[proof],unmatched=direct["unmatched"])
-            errors,_ = native._diameter(snapshot,doc,dims[handle],group,f["diameter"],k,styles,direct=single)
+            errors,_ = native._diameter(snapshot,doc,dims[handle],group,f["diameter"],k,styles,
+                                        direct=single,gdt=handle in gdt_handles)
             for err in errors:
                 issue(err,key)
     return dict(scope="FLAT_DISK_NOMINAL",model=model,dimensions=evidence,direct=direct,issues=issues,
