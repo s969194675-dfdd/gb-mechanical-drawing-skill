@@ -83,8 +83,25 @@ def find_autocad_fonts(font_dir_override: Path | None = None) -> Path | None:
 
 
 def check_caxa_env(exe_override: Path | None = None, font_dir_override: Path | None = None) -> dict:
-    info = find_caxa_install(exe_override)
-    acad_fonts = find_autocad_fonts(font_dir_override)
+    # Status can discover nonstandard paths. Never expand implicit launch/copy targets.
+    from cad_environment import discover
+    auto_fonts = font_dir_override is None and not os.environ.get("AUTOCAD_FONT_DIR", "").strip()
+    if exe_override is None or auto_fonts:
+        apps = discover()["applications"]
+    if exe_override is None:
+        exe = apps["caxa"]["exe"]
+        info = find_caxa_install(Path(exe)) if exe else dict(found=False, exe=None, font_dir=None)
+    else:
+        info = find_caxa_install(exe_override)
+    if auto_fonts:
+        exe = apps["autocad"]["exe"]
+        acad_fonts = find_autocad_fonts(Path(exe).parent / "Fonts") if exe else None
+    else:
+        acad_fonts = find_autocad_fonts(font_dir_override)
+    return _font_status(info, acad_fonts)
+
+
+def _font_status(info, acad_fonts):
     info["autocad_font_dir"] = str(acad_fonts) if acad_fonts else None
     font_status = {}
     caxa_fdir = Path(info["font_dir"]) if info.get("font_dir") else None
@@ -108,7 +125,9 @@ def check_caxa_env(exe_override: Path | None = None, font_dir_override: Path | N
 
 
 def sync_fonts_to_caxa(exe_override: Path | None = None, font_dir_override: Path | None = None) -> dict:
-    env = check_caxa_env(exe_override, font_dir_override)
+    explicit = find_caxa_install(exe_override)
+    original = find_autocad_fonts(font_dir_override)
+    env = _font_status(explicit, original)
     if not env["found"] or not env["font_dir"]:
         return {"status": "error", "reason": "CAXA CAD font directory not found", "env": env}
     if not env["autocad_font_dir"]:

@@ -10,8 +10,8 @@
 $s = "<path-to-this-skill>"
 $m = "$s/examples/release_manifest.example.json"
 $d = "<your-drawings-dir>"
-python -B "$s/scripts/release_gate.py" $d $m --sheet GB-P02 --summary --caxa-compat
-python -B "$s/scripts/release_gate.py" $d $m --summary --caxa-compat
+python -B "$s/scripts/release_gate.py" $d $m --sheet GB-P02 --summary
+python -B "$s/scripts/release_gate.py" $d $m --summary
 python -B "$s/scripts/regression_projection.py"
 ```
 

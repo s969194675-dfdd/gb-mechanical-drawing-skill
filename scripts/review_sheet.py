@@ -1,5 +1,6 @@
 """One DXF + sibling PDF, explicit optional evidence. Never a release verdict."""
 import argparse
+from drawing_fonts import parse_profile
 from contextlib import ExitStack
 from pathlib import Path
 import sys
@@ -122,7 +123,8 @@ class Report:
         return self.data
 
 
-def review(path, *, step=None, profile="auto", mapping=None, layout=None, checks=None, html=False, native_receipt=None):
+def review(path, *, step=None, profile="auto", mapping=None, layout=None, checks=None, html=False, native_receipt=None,
+           font_profile=None, caxa_compat=False):
     path = Path(path)
     require(path.suffix.lower() == ".dxf", "expected a DXF file")
     if step is not None:
@@ -133,10 +135,16 @@ def review(path, *, step=None, profile="auto", mapping=None, layout=None, checks
         files.update(native_receipt=Path(native_receipt), dwg=path.with_suffix(".dwg"))
     snapshot = SheetSnapshot.capture(files, profile, layout)
     cfg = validate_checks(strict_json(checks)) if checks is not None else {}
+    if font_profile is not None:
+        lettering = cfg.setdefault("lettering", {"font_profile": font_profile})
+        require(lettering["font_profile"] == font_profile, "conflicting font requests")
+        validate_checks(cfg)
     norm, prof, layer = snapshot.normalized, snapshot.profile, snapshot.layers
     parsed = norm.tables, norm.entities
     fingerprints = dict(snapshot.fingerprints)
     r = Report(path)
+    if caxa_compat or font_profile is not None:
+        r.data["audit_request"] = dict(caxa_compat=caxa_compat, lettering=cfg.get("lettering"))
     r.data["text_bounds"] = "UNVERIFIED" if native_receipt is not None else "ESTIMATED"
     r.data.update(fingerprints=fingerprints, normalization=norm.summary(),
                   profile=prof.summary(), profile_status=prof.profile_status,
@@ -166,7 +174,8 @@ def review(path, *, step=None, profile="auto", mapping=None, layout=None, checks
         shared = dict(profile=prof, normalized=norm, pdf_document=doc)
 
         def strict():
-            result = audit.audit_pair(path, pdf, parsed_dxf=parsed, dxf_blocks=norm.blocks, **shared)
+            result = audit.audit_pair(path, pdf, parsed_dxf=parsed, dxf_blocks=norm.blocks,
+                                      caxa_compat=caxa_compat, **shared)
             r.data["unaudited_roles"] = result["unaudited_roles"]
             for msg in result["issues"]:
                 if not (prof.is_partial and msg.startswith("PARTIAL_AUTO_PROFILE:")):
@@ -370,7 +379,7 @@ def review(path, *, step=None, profile="auto", mapping=None, layout=None, checks
         if "lettering" in cfg:
             def check_fonts():
                 from lettering_check import inspect
-                result = inspect(norm,cfg["lettering"])
+                result = inspect(norm,cfg["lettering"],collect_missing=True)
                 for rule,detail in result["issues"]:
                     r.flag("lettering",rule,detail)
                 return result
@@ -394,6 +403,8 @@ def main():
     ap.add_argument("dxf", nargs="?", type=Path)
     ap.add_argument("--init-profile", type=Path)
     ap.add_argument("--step", type=Path)
+    ap.add_argument("--caxa-compat", action="store_true", help="static dual SHX only")
+    ap.add_argument("--font-profile", help="profile name or custom JSON object")
     ap.add_argument("--checks", type=Path)
     ap.add_argument("--native-receipt", type=Path, help="trusted matched DWG/DXF/PDF MTEXT bounds")
     ap.add_argument("--html", type=Path)
@@ -407,11 +418,13 @@ def main():
             if target:
                 require(target.suffix.lower() == ext and not target.exists(), f"new {ext} required: {target}")
         if args.init_profile:
-            require(not any((args.step, args.html, args.native_receipt, args.profile, args.profile_map, args.checks)),
+            require(not any((args.step, args.html, args.native_receipt, args.profile, args.profile_map, args.checks,
+                             args.font_profile is not None, args.caxa_compat)),
                     "draft accepts only --layout-name and --out")
             data, page = draft(args.init_profile, args.layout_name), None
         else:
-            data, page = review(args.dxf, step=args.step, profile=args.profile or "auto",
+            font = parse_profile(args.font_profile)
+            data, page = review(args.dxf, font_profile=font, caxa_compat=args.caxa_compat, step=args.step, profile=args.profile or "auto",
                                 mapping=args.profile_map, layout=args.layout_name,
                                 checks=args.checks, html=bool(args.html), native_receipt=args.native_receipt)
         text = encode(data) if args.out else None

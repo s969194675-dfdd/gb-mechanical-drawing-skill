@@ -3,13 +3,13 @@
 中文 | [English](README_EN.md) | [更新日志](CHANGELOG.md)
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/Version-v8.3.6-informational.svg)](pyproject.toml)
+[![Version](https://img.shields.io/badge/Version-v8.3.7-informational.svg)](pyproject.toml)
 [![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3776AB.svg)](pyproject.toml)
 [![Platforms](https://img.shields.io/badge/Platforms-macOS%20%C2%B7%20Linux%20%C2%B7%20Windows-lightgrey.svg)](pyproject.toml)
-[![Offline Regressions](https://img.shields.io/badge/Regressions-31%2F31%20groups%20(858%20tests)-brightgreen.svg)](scripts/run_regressions.py)
+[![Offline Regressions](https://img.shields.io/badge/Regressions-32%2F32%20groups%20(1048%20tests)-brightgreen.svg)](scripts/run_regressions.py)
 [![CI](https://github.com/s969194675-dfdd/gb-mechanical-drawing-skill/actions/workflows/ci.yml/badge.svg)](https://github.com/s969194675-dfdd/gb-mechanical-drawing-skill/actions/workflows/ci.yml)
 
-**`gb-mechanical-drawing-skill`** 是面向 **GB/T 机械制图** 的开源 **Agent Skill + 确定性 Python 校验工具集**，覆盖「AutoCAD COM 出图 + STEP 三维校验 + 第三方 CAD 中立审图」全链路。核心审图与 21 组回归完全离线，支持 Codex CLI、Claude Code 与 Antigravity。
+**`gb-mechanical-drawing-skill`** 是面向 **GB/T 机械制图** 的开源 **Agent Skill + 确定性 Python 校验工具集**，覆盖「AutoCAD COM 出图 + STEP 三维校验 + 第三方 CAD 中立审图」全链路。核心审图与 32 组回归完全离线，支持 Codex CLI、Claude Code 与 Antigravity。
 
 | 使用场景 | 环境与依赖 | 核心能力 |
 |---|---|---|
@@ -54,8 +54,8 @@
 需 **Python 3.11+**（OCP 已在 Python 3.12 验证）：
 
 ```bash
-pip install -r requirements.txt                 # 基础依赖（跨平台二维审图 + 16 组离线回归）
-pip install "cadquery-ocp-novtk>=7.9,<8.0"      # 可选：STEP 三维校验（21 组全量回归）
+pip install -r requirements.txt                 # 基础依赖（跨平台二维审图 + 26 组离线回归）
+pip install "cadquery-ocp-novtk>=7.9,<8.0"      # 可选：STEP 三维校验（32 组全量回归）
 pip install "pywin32>=306"                      # 可选：Windows AutoCAD COM / CAXA
 
 # 一键安装（支持 codex / claude-user / antigravity-user，或 *-project --project <dir>）
@@ -77,14 +77,14 @@ Agent 会按 [SKILL.md](SKILL.md) 任务路由自动串联脚本：
    - 自动链路：`brep_summary.py` → `hlr_dump.py` → `gb_cad_engine.py` 两轮成图 → `audit_gb_drawing.py` + `visible_edges.py` + `render_inspection.py`。
 3. **按清单做批量交付预检**
    > “按 `examples/release_manifest.example.json` 复核 `release_pack/`，汇总指纹异常、`unaudited_roles` 与待人工确认项。”
-   - 自动链路：`release_gate.py --summary --caxa-compat` 输出门禁摘要与覆盖范围。
+   - 自动链路：`release_gate.py --summary` 输出门禁摘要与覆盖范围。
 
 ### 第三步：直接命令行使用（跨平台）
 
 以下用 `bash` 编写（Windows PowerShell 5.1 导出的 UTF-8 BOM 已由 `render_inspection.py` 原生兼容）：
 
 ```bash
-# 1. 离线核心回归（25/25 组，637 项）；启用 OCP 改 --all（31/31 组，858 项）
+# 1. 离线核心回归（26/26 组，827 项）；启用 OCP 改 --all（32/32 组，1048 项）
 python -B scripts/run_regressions.py --no-ocp
 
 # 2. 单图只读审图（默认 gb_skill，第三方图用 --profile auto 或 --map <profile.json>）
@@ -95,15 +95,16 @@ python -B scripts/sheet_scan.py path/to/drawing.dxf --profile auto > scan.json
 python -B scripts/render_inspection.py path/to/drawing.pdf --out-dir inspect_png --findings scan.json
 
 # 4. 批量门禁 / DXF 归一化 / 通用 STEP 提取（STEP 需 OCP）
-python -B scripts/release_gate.py path/to/drawings examples/release_manifest.example.json --summary --caxa-compat
+python -B scripts/release_gate.py path/to/drawings examples/release_manifest.example.json --summary
 python -B scripts/sheet_normalize.py path/to/third_party.dxf
 python -B scripts/brep_summary.py path/to/part.step && python -B scripts/hlr_dump.py path/to/part.step --view front --cut-at 0
 ```
 
 ---
 
-## 最新动态（v8.3.6 / v8.3.5 / v8.3.4 / v8.3.3 / v8.3.2 / v8.3.1 / v8.3.0 / v8.2.0 / v8.1.2 / v8.1.1 / v8.1.0 / v8.0.2 / v8.0.1 / v8.0.0）
+## 最新动态（v8.3.7 / v8.3.6 / v8.3.5 / v8.3.4 / v8.3.3 / v8.3.2 / v8.3.1 / v8.3.0 / v8.2.0 / v8.1.2 / v8.1.1 / v8.1.0 / v8.0.2 / v8.0.1 / v8.0.0）
 
+- **v8.3.7** [只读环境与字体预检、交付策略](references/delivery.md)。
 - **v8.3.6** [统一字体、双字体联合排版、原生直径关联与交换审核](references/lettering.md)。
 - **v8.3.5** [密集孔阵排版、十字线净距与直径字形核验](references/round_layout.md)。
 - **v8.3.4** [A3 平盘五类尺寸联合排版和禁布区避让](references/round_layout.md)。
@@ -144,7 +145,7 @@ flowchart TD
 ## 详细参考（点击展开）
 
 <details>
-<summary>核心模块一览（125 个脚本，平铺于 scripts/）</summary>
+<summary>核心模块一览（168 个脚本，平铺于 scripts/）</summary>
 
 | 分组 | 代表脚本 | 依赖 |
 |---|---|---|
@@ -154,7 +155,7 @@ flowchart TD
 | **排布与可见性** | `dimension_layout.py`, `sheet_layout.py`, `solid_probe.py`, `assembly_visibility.py` | 基础 / OCP |
 | **STEP 三维校验** | `brep_summary.py`, `hlr_dump.py`, `step_atlas.py`, `visible_edges.py`, `folded_sections.py`, `offset_review.py`, `helical_review.py` | OCP |
 | **原生 CAD/CAXA** | `gb_cad_engine.py`, `cad_session.py`, `caxa_bridge.py`, `section_sheet.py` | Windows + `pywin32` |
-| **训练与回归** | `drawing_training.py`, `blind_review.py`, `run_regressions.py`, `regression_*.py`（21 组） | 基础 / OCP |
+| **训练与回归** | `drawing_training.py`, `blind_review.py`, `run_regressions.py`, `regression_*.py`（32 组） | 基础 / OCP |
 
 </details>
 
@@ -181,7 +182,7 @@ gb-mechanical-drawing-skill/
 ├── assets/       # 合成样图（A3 零件图 / 辅助线 / 红框总览 / 放大图）
 ├── examples/     # 批量复核、关键尺寸与装配可见性示例清单
 ├── references/   # 20 份专项文档（含 pitfalls_archive.md）+ fixtures/
-└── scripts/      # 125 个 Python 工具脚本与 21 组离线回归
+└── scripts/      # 168 个 Python 工具脚本与 32 组离线回归
 ```
 
 </details>

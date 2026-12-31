@@ -24,8 +24,8 @@ python -B "$s/scripts/recognize_bores.py" $src --y 0 --summary
 ```powershell
 $d = "<your-drawings-dir>"
 $m = "$s/examples/release_manifest.example.json"
-python -B "$s/scripts/release_gate.py" $d $m --sheet GB-P02 --summary --caxa-compat
-python -B "$s/scripts/release_gate.py" $d $m --summary --caxa-compat
+python -B "$s/scripts/release_gate.py" $d $m --sheet GB-P02 --summary
+python -B "$s/scripts/release_gate.py" $d $m --summary
 ```
 
 保留[原有图纸及源文件身份检查](projection_probes.md)。先看 `findings`，再看 `axial_sections`。空对象表示没有完成本项核对。轴向截面检查使用独立固定的剖切坐标和投影比例，检查 DXF 直边 HATCH 的材料区域、可见轮廓和应保留的后缘。PDF 剖面线按图层提取，每段在 25%、50%、75% 处取样，检查各材料区有墨迹并排除线段落入空腔。取样不保证每个像素或所有图层正确。

@@ -53,7 +53,7 @@ def review(folder, code, path):
     if data["family"] in ("standard", "helical"):
         from visible_edges import standard_check
         from section_review import section_gate
-        strict = section_gate(dxf, parsed, caption=True, paper=mod.sheet(source)[0])
+        strict = section_gate(dxf, parsed, caption=True, paper=mod.sheet(source)[0], template_shx=True)
         report["strict_audit"] = strict
         if not strict["ok"]:
             report.setdefault("gaps", []).append("strict_audit")

@@ -11,12 +11,12 @@ HATCH, EDGE = "06_剖面线", "01_粗实线_轮廓"
 DXF_EPS, PRINT_EPS = 1e-5, .12
 
 
-def section_gate(dxf, parsed, *, caption, paper):
+def section_gate(dxf, parsed, *, caption, paper, template_shx=True):
     """Apply the strict part audit and the A—A convention of the training templates."""
     from audit_gb_drawing import audit_pair
 
     audit = audit_pair(dxf, dxf.with_suffix(".pdf"), expected_paper=paper, mode="part",
-                       caxa_compat=True, parsed_dxf=parsed)
+                       caxa_compat=template_shx, parsed_dxf=parsed)
     issues = list(audit["issues"])
     if caption:
         labels = []
@@ -33,7 +33,7 @@ def section_gate(dxf, parsed, *, caption, paper):
             issues.append("expected two section letters A at 2.5 or 3.5 mm")
         if len(titles) != 1 or titles[0][0] not in allowed or titles[0][1] not in (3.5, 5.0):
             issues.append("expected one section title A—A at 3.5 or 5 mm")
-    return dict(ok=not issues, issues=issues, issues_count=len(issues))
+    return dict(ok=not issues, issues=issues, issues_count=len(issues), template_shx=template_shx)
 
 
 def prepare(snapshot, registration):

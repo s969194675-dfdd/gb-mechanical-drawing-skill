@@ -26,6 +26,8 @@ import time
 from collections.abc import Sequence
 from pathlib import Path
 
+from cad_environment import AUTOCAD_PROGIDS
+
 Point2D = tuple[float, float] | Sequence[float]
 
 try:
@@ -98,14 +100,6 @@ class RP:
     def __iter__(self):
         for x in self._wrapped:
             yield wrap(x)
-
-
-AUTOCAD_PROGIDS = (
-    "AutoCAD.Application.25.1",  # AutoCAD 2026
-    "AutoCAD.Application.25.0",  # AutoCAD 2025
-    "AutoCAD.Application.24.3",  # AutoCAD 2024
-    "AutoCAD.Application",       # Version-agnostic fallback
-)
 
 
 def connect_autocad(visible: bool = False):

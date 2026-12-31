@@ -6,6 +6,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ---
 
+## [8.3.7] - 2026-12-31
+
+- Plan native, exchange, PDF and offline checks from the task and delivery target. Report static CAD, session and font evidence separately from acceptance.
+- Connect review_sheet to explicit lettering and dual SHX requests. Preserve strict section template checks and report missing native dimension labels.
+
 ## [8.3.6] - 2026-12-31
 
 - 默认双 SHX，平盘可选仿宋。新增三处直径关联、交换副本与匿名块核对。实际往返存在字体、箭头及打印差异，须按限定范围复核。

@@ -21,6 +21,8 @@ IMPORT_TO_PKG = {
     "scipy": "scipy",
     "OCP": "cadquery-ocp-novtk",
     "pythoncom": "pywin32",
+    "fontTools": "fonttools",
+    "win32api": "pywin32",
     "win32com": "pywin32",
     "win32process": "pywin32",
 }

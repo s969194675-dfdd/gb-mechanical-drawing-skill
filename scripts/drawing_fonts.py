@@ -2,6 +2,7 @@
 from dataclasses import dataclass
 from pathlib import PureWindowsPath
 import re
+import json
 
 from _common import require
 from gb_spec import GB_DIAM, GB_CBORE, GB_CSINK, GB_DEPTH
@@ -38,6 +39,16 @@ def _file(value, ext):
     require(isinstance(value, str) and re.fullmatch(r"[\w-][\w -]{0,100}\."+ext, value, re.I)
             and not PureWindowsPath(value).is_reserved(), "expected plain font filename")
     return value.lower()
+
+
+def parse_profile(value):
+    """Accept a built-in or a single unambiguous CLI JSON object."""
+    if not isinstance(value, str) or not value.lstrip().startswith("{"):
+        return value
+    def unique(pairs):
+        require(len(dict(pairs)) == len(pairs), "duplicate font field")
+        return dict(pairs)
+    return json.loads(value, object_pairs_hook=unique)
 
 
 def resolve(value=SHX):

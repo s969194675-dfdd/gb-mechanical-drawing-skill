@@ -40,6 +40,7 @@ GROUPS = [
     "fonts",
     "exchange",
     "association",
+    "delivery",
     "oblique",
     "passages",
 ]

@@ -16,7 +16,7 @@
    - 细线 `0.25 mm`：`02_细实线_一般`、`03_细虚线_不可见`（`HIDDEN2`）、`04_细点画线_中心`（`CENTER2`）、`05_细双点画线_假想`（`PHANTOM2`）、`06_剖面线`（`ANSI31`）、`07_尺寸标注`、`08_几何公差与基准`、`09_表面结构`、`10_文字与技术要求`、`12_图框与标题栏_细`、`13_装配序号`
    - 引擎按线长自动算 `LinetypeScale`，防短虚线/短中心线退化，并保证圆心长划相交。
 3. **[字体与工程符号](lettering.md)、PDF 分层**：
-   - **默认 `font_profile="gbt_shx"`**（AutoCAD ↔ CAXA 首选）：`GB_FS` 用 `gbenor.shx` + `gbcbig.shx`（`WidthFactor = 0.70`），`DIMENSION` 与 `MTEXT` 统一 `%%c` 输出圆斜直径符 `⌀`（先跑 `caxa_bridge.py status`，经授权再同步字体；`--caxa-compat` 校验 SHX 配对与 `0.70`/`0.707` 字宽比）。
+   - **默认 `font_profile="gbt_shx"`**（AutoCAD ↔ CAXA 首选）：`GB_FS` 用 `gbenor.shx` + `gbcbig.shx`（`WidthFactor = 0.70`），`DIMENSION` 与 `MTEXT` 统一 `%%c` 输出圆斜直径符 `⌀`（仅交换目标按计划用 `--caxa-compat` 校验 SHX 配对与 `0.70`/`0.707` 字宽比）。
    - **便携回退 `font_profile="ttf_fangsong"`**（无 SHX 环境）：`FangSong`（`WidthFactor = 0.707`），`MTEXT` 直径映射为 `{\fgdt;n}`，防退化为希腊 `φ`。
    - **自绘交付 PDF vs 第三方扁平 PDF**：自绘正式交付 PDF 推荐由 AutoCAD `DWG To PDF.pc3` 保留 OCG 分层以获最高精度校验；审核第三方无 OCG 扁平 PDF 时，审图脚本自动切入 `pdf_mode: "stroke_style_fallback"` 并显式上报。
    - 字高：A4/A4V 紧凑用 `2.5`/`3.5 mm`；A3–A0 用 `3.5`/`5.0`/`7.0 mm`。
@@ -79,7 +79,7 @@ with GBDrawing(app, paper="A3", a4_compact=False, font_profile="gbt_shx") as d:
 
 ```powershell
 # $s 指向本 Skill 根目录（见 SKILL.md）
-python -B "$s/scripts/audit_gb_drawing.py" <dxf_or_dir> [--paper auto|A4|A4V|A3|A2|A1|A0] [--mode auto|part|assembly] [--caxa-compat] --no-write --strict
+python -B "$s/scripts/audit_gb_drawing.py" <dxf_or_dir> [--paper auto|A4|A4V|A3|A2|A1|A0] [--mode auto|part|assembly] --no-write --strict
 python -B "$s/scripts/render_inspection.py" <drawing.pdf> --out-dir <scratch> [--dpi 300] [--crop name:x0,y0,x1,y1]
 python -B "$s/scripts/caxa_bridge.py" open <drawing.dwg>
 ```

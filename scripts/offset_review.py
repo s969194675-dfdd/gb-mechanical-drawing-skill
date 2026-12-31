@@ -191,7 +191,7 @@ def review(path, dxf, plan, offset=(78, 140), top=(78, 57), native=None):
         require(len(dims)==3 and all(abs(a-b)<.001 for a,b in zip(dims, sorted(data["size"]))),
                 "stock dimensions")
     report = scan.inspect_sheet(dxf, native=native)
-    strict = section_gate(dxf, (table, ents), caption=plan["kind"] == "stepped", paper="A4")
+    strict = section_gate(dxf, (table, ents), caption=plan["kind"] == "stepped", paper="A4", template_shx=True)
     ok = (strict["ok"] and report["status"] == "CLEAR_SCOPED"
           and all(v["ok"] for v in views.values()))
     return dict(status="PASS_SCOPED" if ok else "REVIEW", plan=plan, views=views,

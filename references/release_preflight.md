@@ -31,8 +31,8 @@
 $skill = "<path-to-this-skill>"
 $drawings = "<your-drawings-dir>"
 $spec = "$skill/examples/release_manifest.example.json"
-python -B "$skill/scripts/release_gate.py" $drawings $spec --sheet GB-P02 --caxa-compat --summary
-python -B "$skill/scripts/release_gate.py" $drawings $spec --caxa-compat --summary
+python -B "$skill/scripts/release_gate.py" $drawings $spec --sheet GB-P02 --summary
+python -B "$skill/scripts/release_gate.py" $drawings $spec --summary
 python -B "$skill/scripts/regression_release_gate.py"
 python -B "$skill/scripts/regression_features.py"
 ```

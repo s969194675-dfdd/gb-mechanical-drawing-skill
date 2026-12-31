@@ -2161,7 +2161,7 @@ def main():
     ap.add_argument(
         "--caxa-compat",
         action="store_true",
-        help="Enforce AutoCAD <-> CAXA CAD 2026 Plus SHX compatibility",
+        help="Require GB_FS dual SHX (static only, not TTF or a CAXA reopen)",
     )
     report = ap.add_mutually_exclusive_group()
     report.add_argument("--json-out", type=Path, default=None)

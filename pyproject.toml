@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "gb-mechanical-drawing-skill"
-version = "8.3.6"
+version = "8.3.7"
 description = "Deterministic GB/T mechanical drawing authoring, STEP 3D projection verification, and automated DXF/PDF DRC audit Agent Skill."
 readme = "README.md"
 license = { text = "MIT" }
@@ -35,6 +35,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+fonts = ["fonttools>=4.55"]
 step = [
   "cadquery-ocp-novtk>=7.9,<8.0",
 ]
@@ -42,6 +43,7 @@ cad-windows = [
   "pywin32>=306; sys_platform == 'win32'",
 ]
 all = [
+  "fonttools>=4.55",
   "cadquery-ocp-novtk>=7.9,<8.0",
   "pywin32>=306; sys_platform == 'win32'",
 ]

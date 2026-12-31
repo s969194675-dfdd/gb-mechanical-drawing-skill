@@ -22,7 +22,7 @@ def style_matches(row,spec,*,require_family=False):
             and t.get(1000,"" if require_family else spec.family).casefold()==spec.family.casefold())
 
 
-def inspect(norm,cfg):
+def inspect(norm,cfg,*,collect_missing=False):
     """No PDF or CAD claims. Unexpected references cannot pass as default."""
     expected = request(cfg)
     issues,used = [],set()
@@ -80,11 +80,16 @@ def inspect(norm,cfg):
         h = expected["GB_FS"].dimension
         if h and not abs(float(dim.get(140,0))-h)<1e-5:
             issues.append(("FONT_HEIGHT",t.get(5)))
-        labels = [p for p in norm.blocks[t[2]] if p["kind"] in ("MTEXT","TEXT")]
-        require(labels,"missing native labels")
+        labels = [p for p in norm.blocks.get(t.get(2), ()) if p["kind"] in ("MTEXT","TEXT")]
+        if not labels:
+            require(collect_missing, "missing native labels")
+            issues.append(("FONT_LABEL_MISSING", t.get(5)))
+            continue
         for label in labels:
             check_text(label,True)
-    require(count,"no text evidence")
+    if not count:
+        require(collect_missing, "no text evidence")
+        issues.append(("FONT_EVIDENCE_MISSING", "no text evidence"))
     for name in sorted(set(expected)-used):
         issues.append(("FONT_UNUSED",name))
     return dict(scope="DXF_STYLE_BINDINGS_ONLY",styles=sorted(used),labels=count,issues=issues)

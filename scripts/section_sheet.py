@@ -323,7 +323,7 @@ def review(step, dxf, native=None):
         require(len(dims) == len(setup["dims"]) and
                 all(abs(a-b) < .001 for a, b in zip(dims, setup["dims"])), "stock dimensions")
     report = scan.inspect_sheet(dxf, native=native)
-    strict = section_gate(dxf, (table, ents), caption=job["kind"] if not local else False, paper=setup["paper"])
+    strict = section_gate(dxf, (table, ents), caption=job["kind"] if not local else False, paper=setup["paper"], template_shx=True)
     ok = strict["ok"] and report["status"] == "CLEAR_SCOPED" and all(v["ok"] for v in views.values())
     require(sha(step) == spec["step_sha256"] and read_spec(step) == spec,
             "source changed during review")
