@@ -9,19 +9,25 @@ from dimension_print import LAYER, _matches, _printed
 from plate_intent import _pt
 from print_coverage import PT
 from gb_spec import GB_DIAM
+from drawing_fonts import SHX, TTF
 from plate_intent import _unique
 
 
-def template_font(norm):
-    """The A3 TTF template has one upright FangSong style, with no Big Font."""
+def template_profile(norm):
+    """Recognize a native upright built-in style without fallback guesses."""
     rows = [e for e in norm.tables["STYLE"] if dict(e["tags"]).get(2)=="GB_FS"]
     if len(rows)!=1:
-        return False
-    _unique(rows[0],{2,3,4,5,41,50,71})
-    t = dict(rows[0]["tags"])
-    return (t.get(3,"").lower()=="simfang.ttf" and not t.get(4)
-            and .70<=float(t.get(41,1))<=.707 and float(t.get(50,0))==0
-            and int(t.get(71,0))==0)
+        return None
+    from drawing_fonts import BUILTINS
+    from lettering_check import style_matches
+    for mode,spec in BUILTINS.items():
+        if style_matches(rows[0],spec):
+            return mode
+    return None
+
+
+def template_font(norm):
+    return template_profile(norm) is not None
 
 
 def separated(line):
@@ -126,8 +132,11 @@ def confirm_layer(doc,norm):
         return []
 
 
-def glyph(entity,block,doc):
-    """Match a single GDT diameter and FangSong number at this native label."""
+def glyph(entity,block,doc,mode=TTF):
+    """Match the native prefix and the corresponding printed symbol."""
+    if mode not in (SHX,TTF):
+        return False
+    _unique(entity,{1,70})
     t = dict(entity["tags"])
     labels = [p for p in block if p["kind"]=="MTEXT"]
     if len(labels)!=1:
@@ -136,24 +145,28 @@ def glyph(entity,block,doc):
     label = dict(labels[0]["tags"])
     if label.get(7)!="GB_FS":
         return False
-    token = re.fullmatch(r"([1-9]\d*×)?"+re.escape(GB_DIAM)+r"(\d+(?:\.\d+)?)",label.get(1,""))
+    sign = "%%c" if mode==SHX else GB_DIAM
+    token = re.fullmatch(r"([1-9]\d*×)?"+re.escape(sign)+r"(\d+(?:\.\d+)?)",label.get(1,""))
     if not token or not abs(float(label.get(40,0))-3.5)<1e-5:
         return False
     if int(t[70])&15==3:
         # XDATA override of DIMPOST (code 3), not a literal replacement.
         tags = entity["tags"]
         if ([v for c,v in tags if c==1001]!=["ACAD"]
-                or [v for c,v in tags if c==1000]!=["DSTYLE",GB_DIAM+"<>"]):
+                or [v for c,v in tags if c==1000]!=["DSTYLE",sign+"<>"]):
             return False
-        if not any(c==1070 and int(v)==3 and tags[i+1][0]==1000 and tags[i+1][1]==GB_DIAM+"<>"
+        if not any(c==1070 and int(v)==3 and tags[i+1][0]==1000 and tags[i+1][1]==sign+"<>"
                    for i,(c,v) in enumerate(tags[:-1])):
             return False
-    elif t.get(1)!=GB_DIAM+"<>":
+    elif t.get(1)!=sign+"<>":
         return False
     expected = ([("FangSong",token[1])] if token[1] else [])+[("GDT","n"),("FangSong",token[2])]
     page = doc[0]
     if page.rotation!=0:
         return False
+    if mode==SHX:
+        from shx_diameter import printed
+        return printed(page,label)
     found = 0
     for obj in page.get_text("dict",flags=0)["blocks"]:
         for line in obj.get("lines",[]):

@@ -143,6 +143,31 @@ class CadIsolation(unittest.TestCase):
                 raise ValueError("second")
         self.assertFalse((self.out / "native_readback.json").exists())
 
+    def test_ready_retry(self):
+        from unittest.mock import PropertyMock
+        docs = self.app.Documents
+        busy = Busy()
+        busy.hresult = -2147418111
+        with patch.object(type(self.app), "Documents", new_callable=PropertyMock, create=True) as member:
+            member.side_effect = [busy, docs]
+            self.assertEqual(self.cad._ready(self.app), "mock")
+            self.assertEqual(member.call_count, 2)
+        docs.Add.assert_not_called()
+
+    def test_ready_missing(self):
+        class Cold:
+            Visible = False
+            Version = "mock"
+        with self.assertRaises(AttributeError):
+            self.cad._ready(Cold())
+        self.assertEqual(self.cad.time.sleep.call_count, 39)
+
+    def test_ready_foreign(self):
+        self.app.Visible = True
+        with self.assertRaisesRegex(RuntimeError, "visible"):
+            self.cad._ready(self.app)
+        self.cad.time.sleep.assert_not_called()
+
     def test_cold_probe(self):
         probe = self.app.Documents.Add.return_value
         probe.GetVariable.side_effect = [AttributeError(), AttributeError(), 1]

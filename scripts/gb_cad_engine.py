@@ -148,20 +148,12 @@ from gb_spec import GB_DIAM, GB_CBORE, GB_CSINK, GB_DEPTH, LAYERS, PAPER_SPECS
 from drafting_canvas import GBDraftingMixin, BackendCapabilities, checked_hatch, checked_point, valid_radius
 
 
-def sanitize_gb_text(text: str, font_profile: str = "gbt_shx") -> str:
-    """Normalize diameter symbol, hole symbols, and minus sign according to active font profile.
+import drawing_fonts as fonts
 
-    - font_profile='gbt_shx' (gbenor.shx + gbcbig.shx, recommended for AutoCAD <-> CAXA CAD 2026 Plus):
-      Uses the CAD control code '%%c' (verify both MTEXT and native dimensions in each target viewer).
-    - font_profile='ttf_fangsong' (Windows FangSong TTF):
-      Uses '{\\fgdt;n}' so FangSong MTEXT never degrades %%c into Greek vertical-stem φ.
-    """
-    out = text.replace("\u2212", "-")
-    diam_code = "%%c" if font_profile == "gbt_shx" else GB_DIAM
-    for sym in ("%%c", "%%C", "Ø", "Φ", "φ", "⌀"):
-        out = out.replace(sym, diam_code)
-    out = out.replace("⌴", GB_CBORE).replace("⌵", GB_CSINK).replace("↧", GB_DEPTH)
-    return out
+
+def sanitize_gb_text(text: str, font_profile: str | dict = "gbt_shx") -> str:
+    """Normalize engineering symbols using the drawing's lettering settings."""
+    return fonts.symbols(text, fonts.resolve(font_profile))
 
 
 from circle_geometry import line_circle_y as line_circle_y, tangent_to_circle as tangent_to_circle
@@ -220,14 +212,14 @@ class GBDrawing(GBDraftingMixin):
     capabilities = BackendCapabilities(native_dimensions=True, native_dwg=True, plotted_pdf=True)
 
     def __init__(self, app, paper: str = "A4", a4_compact: bool = True,
-                 font_profile: str = "gbt_shx"):
+                 font_profile: str | dict = "gbt_shx", *, font_roles: dict | None = None):
         if paper not in PAPER_SPECS:
             raise ValueError(f"Unsupported paper '{paper}'. Choose from {list(PAPER_SPECS)}")
-        if font_profile not in ("gbt_shx", "ttf_fangsong"):
-            raise ValueError(f"Unsupported font_profile '{font_profile}'. Use 'gbt_shx' or 'ttf_fangsong'.")
+        self.lettering = fonts.resolve(font_profile)
+        self.font_roles = fonts.roles(font_roles)
         self.app = app
         self.paper = paper
-        self.font_profile = font_profile
+        self.font_profile = self.lettering.name
         self.a4_compact = bool(a4_compact and paper in ("A4", "A4V"))
         self.spec = PAPER_SPECS[paper]
         self._layer_objs: dict[str, object] = {}
@@ -261,6 +253,8 @@ class GBDrawing(GBDraftingMixin):
             self.rough_view_h = 3.5
             self.rough_corner_h = 5.0
 
+        if self.lettering.dimension is not None:
+            self.dim_txt = self.lettering.dimension
         self.doc = app.Documents.Add("acadiso.dwt")
         try:
             # During startup pywin32 can mask a rejected name lookup as
@@ -394,20 +388,15 @@ class GBDrawing(GBDraftingMixin):
                 pass
             self._layer_objs[name] = ly
 
-        # Single GB/T 14691 long-FangSong text style
+        # Dimensions always reference GB_FS. Extra roles require an explicit request.
         try:
             sty = doc.TextStyles.Item("GB_FS")
         except Exception:
             sty = doc.TextStyles.Add("GB_FS")
-        if self.font_profile == "gbt_shx":
-            # Native GB/T SHX pair: gbenor.shx (Latin/digits/true round %%c) + gbcbig.shx (GB Chinese)
-            sty.fontFile = "gbenor.shx"
-            sty.BigFontFile = "gbcbig.shx"
-            sty.Width = 0.70
-        else:
-            sty.SetFont("FangSong", False, False, 134, 49)
-            sty.Width = 0.707
-        sty.Height = 0.0
+        fonts.configure(sty, self.lettering)
+        for role,spec in self.font_roles.items():
+            alternate = doc.TextStyles.Add(fonts.ROLE_STYLES[role])
+            fonts.configure(alternate,spec)
         doc.ActiveTextStyle = sty
 
         # Configure active DimStyle variables (GB/T 4458.4-2003)
@@ -542,14 +531,19 @@ class GBDrawing(GBDraftingMixin):
 
 
     def _fmt(self, text: str) -> str:
-        return sanitize_gb_text(text, font_profile=self.font_profile)
+        return fonts.symbols(text, self.lettering)
 
-    def mtext(self, text: str, xy, height: float = 3.5, width: float = 0.0,
-              attach: int = 5, layer: str = "10_文字与技术要求", rot_deg: float = 0.0):
+    def mtext(self, text: str, xy, height: float | None = None, width: float = 0.0,
+              attach: int = 5, layer: str = "10_文字与技术要求", rot_deg: float = 0.0, *, role=None):
         self._set_layer(layer)
-        e = self.ms.AddMText(P(*xy), float(width), self._fmt(text))
+        spec = self.lettering if role is None else self.font_roles[role]
+        e = self.ms.AddMText(P(*xy), float(width), fonts.symbols(text,spec))
+        if role is not None:
+            e.StyleName = fonts.ROLE_STYLES[role]
+            if e.StyleName != fonts.ROLE_STYLES[role]:
+                raise ValueError("note style not confirmed")
         self._entity_count += 1
-        e.Height = float(height)
+        e.Height = float(spec.note if height is None else height)
         if attach != 1:
             e.AttachmentPoint = attach
             e.InsertionPoint = P(*xy)
@@ -783,6 +777,7 @@ class GBDrawing(GBDraftingMixin):
             precision: Decimal places (default 2).
         """
         self._set_layer("07_尺寸标注")
+        override = fonts.dynamic_override(text_override,self.lettering) if text_override is not None else None
         p1, p2 = diametric_chord_points(center, radius, angle_deg)
         d = self.ms.AddDimDiametric(P(*p1), P(*p2), float(leader_len))
         self._entity_count += 1
@@ -791,12 +786,12 @@ class GBDrawing(GBDraftingMixin):
         if precision != 2:
             d.PrimaryUnitsPrecision = precision
         d.TextOutsideAlign = False
-        if text_override is not None:
-            # AutoCAD generates the native diameter glyph as part of <>.
-            # A second explicit GDT glyph produces a doubled symbol in TTF plots.
-            formatted = self._fmt(text_override)
-            d.TextOverride = formatted.replace(GB_DIAM + "<>", "<>").replace("%%c<>", "<>")
+        if override is not None:
+            d.TextOverride = override
+        d.TextPrefix = self.lettering.diameter
         d.Update()
+        if d.TextPrefix != self.lettering.diameter:
+            raise ValueError("native diameter prefix not confirmed")
         return d
 
     def dim_small_circle_diam(self, center, radius: float, angle_deg: float, ext_len: float,
@@ -1270,7 +1265,7 @@ class GBDrawing(GBDraftingMixin):
         x_cd = x_left + w_cb + 0.8
         cd_txt = f"%%c{cd}"
         self.mtext(cd_txt, (x_cd, y_l2), height=h, attach=7, layer="10_文字与技术要求")
-        ch_w = 0.56 if self.font_profile == "gbt_shx" else 0.68
+        ch_w = 0.56 if self.lettering.big else 0.68
         x_dp = x_cd + max(4.8, len(cd_txt.replace("%%c", "O")) * h * ch_w) + 1.4
         w_dp = self._draw_hole_symbol("depth", (x_dp, y_l2), h * 0.92, layer=ly)
         self.mtext(ct, (x_dp + w_dp + 0.6, y_l2), height=h, attach=7, layer="10_文字与技术要求")
@@ -1432,6 +1427,7 @@ class GBDrawing(GBDraftingMixin):
         Accepts ``str`` or ``Path`` for all paths and automatically restores the original global
         AutoCAD ``PDFSHX`` variable before closing the document.
         """
+        fonts.verify_document(self)
         dwg_path = Path(dwg_path)
         pdf_path = Path(pdf_path)
         dxf_path = Path(dxf_path) if dxf_path is not None else None

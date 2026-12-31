@@ -157,11 +157,16 @@ class Joint(unittest.TestCase):
                 self.assertEqual(rl.place(d,"x",[],[])["status"],status)
 
     def test_revision(self):
-        d = SimpleNamespace(paper="A3",font_profile="ttf_fangsong")
+        from drawing_fonts import resolve
+        d = SimpleNamespace(paper="A3",font_profile="ttf_fangsong",font_roles={},
+                            lettering=resolve("ttf_fangsong"),dim_txt=3.5,
+                            doc=SimpleNamespace(GetVariable=lambda name:1))
         with patch.object(rl,"plan",return_value=dict(status="OK",source_sha256="old",scale=1,
-                                                      placements={})),patch.object(rl,"sha",return_value="new"):
-            with self.assertRaises(ValueError):
+                                                      placements={})),patch.object(rl,"sha",return_value="new"), \
+                patch("drawing_fonts.verify_document") as verify:
+            with self.assertRaisesRegex(ValueError,"STEP changed"):
                 rl.place(d,"x",[],[])
+            verify.assert_not_called()
 
     def test_template(self):
         d = SimpleNamespace(paper="A4",font_profile="ttf_fangsong")

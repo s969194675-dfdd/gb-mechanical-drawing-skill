@@ -391,14 +391,23 @@ class GBDraftingMixin:
             sh = 2.5 if self.a4_compact else 3.5
             self.mtext(scale_str, (xy[0], xy[1] - th * 1.15), height=sh, attach=5, layer="10_文字与技术要求")
 
+    def _role_text(self, role, *args, **kwargs):
+        if role in getattr(self, "font_roles", {}):
+            kwargs["role"] = role
+        return self.mtext(*args, **kwargs)
+
     def draw_tech_notes(self, notes: list[str], top_left_xy, width: float = 82.0,
                         heading: str = "技术要求", heading_h: float | None = None,
                         body_h: float | None = None):
         """Draw GB/T-compliant numbered Technical Requirements block with explicit \\P line breaks."""
         hh = (3.5 if self.a4_compact else 5.0) if heading_h is None else float(heading_h)
         bh = (2.5 if self.a4_compact else 3.5) if body_h is None else float(body_h)
+        if body_h is None:
+            note = getattr(self, "font_roles", {}).get("notes", getattr(self,"lettering",None))
+            if note and note.name == "custom":
+                bh = note.note
         x0, y0 = top_left_xy
-        self.mtext(heading, (x0, y0), height=hh, width=0.0, attach=1, layer="10_文字与技术要求")
+        self._role_text("notes", heading, (x0, y0), height=hh, width=0.0, attach=1, layer="10_文字与技术要求")
         formatted = []
         for idx, line_txt in enumerate(notes, 1):
             s = line_txt.strip()
@@ -406,7 +415,7 @@ class GBDraftingMixin:
                 s = f"{idx}.{s}"
             formatted.append(s)
         body = "\\P".join(formatted)
-        self.mtext(body, (x0, y0 - hh * 1.45), height=bh, width=float(width), attach=1, layer="10_文字与技术要求")
+        self._role_text("notes", body, (x0, y0 - hh * 1.45), height=bh, width=float(width), attach=1, layer="10_文字与技术要求")
 
     def draw_frame_and_titleblock(self, title: str, drawing_no: str, material: str,
                                   scale_str: str, project: str = "",
@@ -470,8 +479,8 @@ class GBDraftingMixin:
             if project:
                 self.mtext(project, (tx0 + 155.0, ty0 + 28.0), height=2.5, attach=5)
             title_h = 3.5 if len(title) <= 10 else 2.5
-            self.mtext(title, (tx0 + 155.0, ty0 + 16.0), height=title_h, attach=5)
-            self.mtext(drawing_no, (tx0 + 155.0, ty0 + 4.0), height=3.5, attach=5)
+            self._role_text("title", title, (tx0 + 155.0, ty0 + 16.0), height=title_h, attach=5)
+            self._role_text("title", drawing_no, (tx0 + 155.0, ty0 + 4.0), height=3.5, attach=5)
         else:
             # Full GB/T 10609.1-2008 180 x 56 mm standard title block (A0-A3)
             self.line((tx0 + 80, ty0), (tx0 + 80, ty1), thin)
@@ -519,8 +528,8 @@ class GBDraftingMixin:
             if project:
                 self.mtext(project, (tx0 + 155, ty0 + 47.0), height=3.5, attach=5)
             title_h = 5.0 if len(title) <= 7 else 3.5
-            self.mtext(title, (tx0 + 155, ty0 + 27.0), height=title_h, attach=5)
-            self.mtext(drawing_no, (tx0 + 155, ty0 + 8.0), height=5.0, attach=5)
+            self._role_text("title", title, (tx0 + 155, ty0 + 27.0), height=title_h, attach=5)
+            self._role_text("title", drawing_no, (tx0 + 155, ty0 + 8.0), height=5.0, attach=5)
 
         return (tx0, ty0, tx1, ty1)
 

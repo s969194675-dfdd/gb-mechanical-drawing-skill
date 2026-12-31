@@ -3,10 +3,10 @@
 中文 | [English](README_EN.md) | [更新日志](CHANGELOG.md)
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/Version-v8.3.5-informational.svg)](pyproject.toml)
+[![Version](https://img.shields.io/badge/Version-v8.3.6-informational.svg)](pyproject.toml)
 [![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3776AB.svg)](pyproject.toml)
 [![Platforms](https://img.shields.io/badge/Platforms-macOS%20%C2%B7%20Linux%20%C2%B7%20Windows-lightgrey.svg)](pyproject.toml)
-[![Offline Regressions](https://img.shields.io/badge/Regressions-23%2F23%20groups%20(625%20tests)-brightgreen.svg)](scripts/run_regressions.py)
+[![Offline Regressions](https://img.shields.io/badge/Regressions-31%2F31%20groups%20(858%20tests)-brightgreen.svg)](scripts/run_regressions.py)
 [![CI](https://github.com/s969194675-dfdd/gb-mechanical-drawing-skill/actions/workflows/ci.yml/badge.svg)](https://github.com/s969194675-dfdd/gb-mechanical-drawing-skill/actions/workflows/ci.yml)
 
 **`gb-mechanical-drawing-skill`** 是面向 **GB/T 机械制图** 的开源 **Agent Skill + 确定性 Python 校验工具集**，覆盖「AutoCAD COM 出图 + STEP 三维校验 + 第三方 CAD 中立审图」全链路。核心审图与 21 组回归完全离线，支持 Codex CLI、Claude Code 与 Antigravity。
@@ -84,7 +84,7 @@ Agent 会按 [SKILL.md](SKILL.md) 任务路由自动串联脚本：
 以下用 `bash` 编写（Windows PowerShell 5.1 导出的 UTF-8 BOM 已由 `render_inspection.py` 原生兼容）：
 
 ```bash
-# 1. 离线核心回归（18/18 组，416 项）；启用 OCP 改 --all（23/23 组，625 项）
+# 1. 离线核心回归（25/25 组，637 项）；启用 OCP 改 --all（31/31 组，858 项）
 python -B scripts/run_regressions.py --no-ocp
 
 # 2. 单图只读审图（默认 gb_skill，第三方图用 --profile auto 或 --map <profile.json>）
@@ -102,8 +102,9 @@ python -B scripts/brep_summary.py path/to/part.step && python -B scripts/hlr_dum
 
 ---
 
-## 最新动态（v8.3.5 / v8.3.4 / v8.3.3 / v8.3.2 / v8.3.1 / v8.3.0 / v8.2.0 / v8.1.2 / v8.1.1 / v8.1.0 / v8.0.2 / v8.0.1 / v8.0.0）
+## 最新动态（v8.3.6 / v8.3.5 / v8.3.4 / v8.3.3 / v8.3.2 / v8.3.1 / v8.3.0 / v8.2.0 / v8.1.2 / v8.1.1 / v8.1.0 / v8.0.2 / v8.0.1 / v8.0.0）
 
+- **v8.3.6** [统一字体、双字体联合排版、原生直径关联与交换审核](references/lettering.md)。
 - **v8.3.5** [密集孔阵排版、十字线净距与直径字形核验](references/round_layout.md)。
 - **v8.3.4** [A3 平盘五类尺寸联合排版和禁布区避让](references/round_layout.md)。
 - **v8.3.3** [同源特征编号、相交孔和法兰盘件尺寸](references/feature_catalog.md)。

@@ -3,6 +3,7 @@ from collections import Counter
 import math
 import re
 
+from drawing_fonts import PITCH_OFFSET, TTF, SHX
 from dimension_values import diameter_text, endpoint_measurement
 from plate_intent import _close, _dimension_ink
 from _common import require
@@ -88,7 +89,7 @@ def _pitch_axis(t, target, scale):
     return None
 
 
-def _pitch_label(entity, block, style, target, dist):
+def _pitch_label(entity, block, style, target, dist, mode=TTF):
     t = dict(entity["tags"])
     value = target["diameter"]
     derived = endpoint_measurement(entity["tags"],0,style)
@@ -109,14 +110,14 @@ def _pitch_label(entity, block, style, target, dist):
     # GB_FS with the embedded GDT glyph uses a taller line box than digits.
     # Only the measured A3 template offset is qualified for this mode.
     aligned = (abs(height-3.5)<=EPS and abs(float(settings.get(147,"nan"))-1)<=EPS
-               and label.get(7)=="GB_FS" and abs(dist-3.5727183191)<=EPS)
+               and label.get(7)=="GB_FS" and mode in PITCH_OFFSET and abs(dist-PITCH_OFFSET[mode])<=EPS)
     token = re.fullmatch(r"%%c([0-9]+(?:\.[0-9]+)?)",diameter_text(label[1]))
     return bool(token and 3 not in label and abs(float(token[1])-value)<=EPS
                 and height>=2.5-EPS and abs(float(label[40])-height)<=EPS
                 and _close(pos,_pt(label,10)) and aligned)
 
 
-def _pitch_value(entity, block, style, axis, target, outer_radius, layers):
+def _pitch_value(entity, block, style, axis, target, outer_radius, layers, mode=TTF):
     t = dict(entity["tags"])
     rail = _pt(t,10)[1-axis]
     a,b = _pt(t,13),_pt(t,14)
@@ -124,7 +125,7 @@ def _pitch_value(entity, block, style, axis, target, outer_radius, layers):
     dist = (pos[1-axis]-rail)*(-1 if axis else 1)
     return (abs(_pt(t,10)[axis]-b[axis])<=EPS
             and abs(rail-target["center"][1-axis])>outer_radius+EPS
-            and _pitch_label(entity,block,style,target,dist)
+            and _pitch_label(entity,block,style,target,dist,mode)
             and min(a[axis],b[axis])<=pos[axis]<=max(a[axis],b[axis])
             and _dimension_ink(block,t,layers,axis,a,b))
 
@@ -140,7 +141,7 @@ def _inclined(t,target,k):
             abs(sum((v-u)*(p-v) for u,v,p in zip(a,b,_pt(t,10))))>EPS*diameter)
 
 
-def _oblique_value(entity,block,style,targets,k):
+def _oblique_value(entity,block,style,targets,k,mode=TTF):
     """Reconstruct native A3 witness and head geometry from independent DXF evidence."""
     from shapely.geometry import LineString, Point
     t = dict(entity["tags"])
@@ -177,7 +178,7 @@ def _oblique_value(entity,block,style,targets,k):
         return False
     station,offset = local(_pt(t,11))
     if (abs(station-shift-length/2)>EPS
-            or not _pitch_label(entity,block,style,f,offset-depth)):
+            or not _pitch_label(entity,block,style,f,offset-depth,mode)):
         return False
     tip = depth+math.copysign(2.5,depth)
     lines = [([p,0],[p+tip*slope,tip]) for p in (0,length)]
@@ -327,6 +328,13 @@ def inspect(snapshot, views, rows, doc):
         elif e["kind"] in ("LINE","LWPOLYLINE") and t.get(8)=="01_粗实线_轮廓":
             if all(front[1]-EPS<=float(v)<=front[3]+EPS for code,v in e["tags"] if code in (20,21)):
                 profile.append(e)
+    if any(sum(k == 330 for k,v in e["tags"]) > 1 for e in dims.values()):
+        from native_association import graph
+        from _common import sha
+        path = snapshot.sources["dxf"]
+        require(sha(path) == src["dxf"], "changed association source")
+        dims = graph(path, dims)
+        require(sha(path) == src["dxf"], "changed association source")
     dims = _bound_dimensions(dims,norm,styles,owners,snapshot.layers,issue)
     assigned,unknown = _assign(dims,targets,k)
     if unknown:
@@ -351,10 +359,16 @@ def inspect(snapshot, views, rows, doc):
         if not pitch or not _pitch_print(doc,p["center"],radius):
             issue("PITCH_CIRCLE",p["id"])
     direct = None
-    from round_print import glyph, template_font
-    if not template_font(norm):
+    from round_print import glyph, template_profile
+    mode = template_profile(norm)
+    if mode is None:
         issue("ROUND_FONT","GB_FS")
-    gdt_handles = set()
+    else:
+        from lettering_check import inspect as inspect_fonts
+        binding = inspect_fonts(norm,{"font_profile":mode})
+        for rule,detail in binding["issues"]:
+            issue(rule,detail)
+    verified = set()
     if all(len(assigned[key])==1 for key in targets):
         expected = []
         direct_keys = []
@@ -364,8 +378,8 @@ def inspect(snapshot, views, rows, doc):
                                  members=[m["id"] for m in group])
             entity = dims[handle]
             t = dict(entity["tags"])
-            if glyph(entity,norm.blocks[t[2]],doc):
-                gdt_handles.add(handle)
+            if glyph(entity,norm.blocks[t[2]],doc,mode):
+                verified.add(handle)
             else:
                 issue("DIAMETER_GLYPH",handle)
             if key=="pitch" and int(t[70]) & 15 == 0:
@@ -373,9 +387,9 @@ def inspect(snapshot, views, rows, doc):
                 block = norm.blocks[t[2]]
                 inclined = _inclined(t,f,k)
                 if inclined:
-                    if not _oblique_value(entity,block,styles[t[3]],targets,k):
+                    if not _oblique_value(entity,block,styles[t[3]],targets,k,mode):
                         issue("PITCH_OBLIQUE",handle)
-                elif not _pitch_value(entity,block,styles[t[3]],axis,f,k*model["outer_mm"]/2,snapshot.layers):
+                elif not _pitch_value(entity,block,styles[t[3]],axis,f,k*model["outer_mm"]/2,snapshot.layers,mode):
                     issue("PITCH_LINEAR",handle)
                 if not native._printed(block,triangles,lines):
                     issue("PITCH_PRINT",handle)
@@ -395,8 +409,9 @@ def inspect(snapshot, views, rows, doc):
             handle,f = assigned[key][0]
             single = dict(status=direct["status"],checks=[proof],unmatched=direct["unmatched"])
             errors,_ = native._diameter(snapshot,doc,dims[handle],group,f["diameter"],k,styles,
-                                        direct=single,gdt=handle in gdt_handles)
+                                        direct=single,gdt=handle in verified and mode==TTF,
+                                        shx=handle in verified and mode==SHX)
             for err in errors:
                 issue(err,key)
-    return dict(scope="FLAT_DISK_NOMINAL",model=model,dimensions=evidence,direct=direct,issues=issues,
+    return dict(scope="FLAT_DISK_NOMINAL",font_profile=mode,model=model,dimensions=evidence,direct=direct,issues=issues,
                 status="REVIEW" if issues else "CLEAR_SCOPED")

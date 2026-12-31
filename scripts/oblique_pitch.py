@@ -3,6 +3,7 @@ import math
 import re
 
 from _common import require
+from drawing_fonts import PITCH_OFFSET, TTF
 
 
 def choices(groups, center, radius, k, *, alternate=False):
@@ -87,11 +88,11 @@ def emit(draw,p,scale):
         if (hidden and draw.app.Visible and draw.app.Documents.Count==count
                 and draw.app.ActiveDocument.Name==doc.Name and doc.GetVariable("CMDACTIVE")==0):
             draw.app.Visible = False
-    confirm(doc,obj,p)
+    confirm(doc,obj,p,PITCH_OFFSET[draw.font_profile])
     return obj
 
 
-def confirm(doc,obj,p):
+def confirm(doc,obj,p,expected_offset=PITCH_OFFSET[TTF]):
     # A no-op DIMEDIT can leave the same measurement. Verify actual text station.
     angle = p["witness"]
     u,v = (p["b"][i]-p["a"][i] for i in (0,1))
@@ -102,6 +103,6 @@ def confirm(doc,obj,p):
     predicted = span/2+depth*math.tan(math.radians(p["rotation"]+90-angle))
     require(abs(actual-predicted)<.001,"native witness shift not confirmed")
     offset = ((y-p["loc"][1])*u-(x-p["loc"][0])*v)/span
-    require(abs(offset-3.5727183191)<=1e-5,"native pitch text side or gap changed")
+    require(abs(offset-expected_offset)<=1e-5,"native pitch text side or gap changed")
     require(doc.GetVariable("CMDACTIVE")==0 and abs(obj.Measurement-p["value_mm"])<=1e-5,
             "oblique edit failed")

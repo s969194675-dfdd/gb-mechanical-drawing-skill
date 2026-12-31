@@ -33,8 +33,11 @@ HINT = {
 
 def validate_checks(cfg):
     require(isinstance(cfg, dict) and cfg, "non-empty checks object required")
-    allowed = {"views", "diameters", "scale", "patterns", "through_holes", "leaders",
+    allowed = {"lettering", "views", "diameters", "scale", "patterns", "through_holes", "leaders",
                "plate_linear", "plate_complete", "round_dimensions"}
+    if "lettering" in cfg:
+        from lettering_check import request
+        request(cfg["lettering"])
     if "round_dimensions" in cfg:
         require(cfg["round_dimensions"] is True, "round_dimensions must be true")
     require(not set(cfg) - allowed, "unknown checks keys")
@@ -53,7 +56,7 @@ def validate_checks(cfg):
         if "bind_view" in plate:
             require(plate["bind_view"] in ("top","front"), "invalid plate binding")
         require(finite(plate.get("scale_denom",1)) > 0, "positive scale denominator required")
-    for key in cfg.keys() - {"scale","plate_linear","plate_complete","round_dimensions"}:
+    for key in cfg.keys() - {"lettering","scale","plate_linear","plate_complete","round_dimensions"}:
         require(cfg[key] and isinstance(cfg[key], dict if key == "leaders" else list), key)
     for view in cfg.get("views", []):
         require(isinstance(view, dict) and not set(view) - {"view", "offset", "scale", "margin", "cut_at"},
@@ -88,7 +91,8 @@ class Report:
                          checks=self.checks, findings=self.findings)
 
     def flag(self, source, rule, message, severity="error", **detail):
-        fallback = ("核对盘件外径、中心孔、节圆、孔组、厚度及双视图证据。" if source == "round_dimensions"
+        fallback = ("核对用户字体要求、文字样式、尺寸绑定与行内字体。" if source == "lettering"
+                    else "核对盘件外径、中心孔、节圆、孔组、厚度及双视图证据。" if source == "round_dimensions"
                     else "分视图核对板面定位、孔组直径、厚度及打印证据。" if source == "plate_complete"
                     else "核对孔面与投影视图绑定、尺寸归属和引出路径。" if source == "plate_binding"
                     else "核对单视图矩形板的外形、孔心、尺寸端点及显示值。")
@@ -363,6 +367,14 @@ def review(path, *, step=None, profile="auto", mapping=None, layout=None, checks
                     r.flag("round_dimensions",issue["rule"],issue["detail"])
                 return result
             r.run("round_dimensions",round_check)
+        if "lettering" in cfg:
+            def check_fonts():
+                from lettering_check import inspect
+                result = inspect(norm,cfg["lettering"])
+                for rule,detail in result["issues"]:
+                    r.flag("lettering",rule,detail)
+                return result
+            r.run("lettering",check_fonts)
         result = r.finish()
         result["coverage_gaps"] = [dict(check=k, status=val["status"])
                                    for k, val in r.checks.items()

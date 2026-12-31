@@ -114,6 +114,23 @@ def _finish(app, saved, out, report, complete=True):
         raise RuntimeError("PDFSHX restore failed")
 
 
+def _ready(app):
+    """Wait for late-bound read-only members. Never retry Add, Open, or Save."""
+    for attempt in range(40):
+        try:
+            if app.Visible:
+                raise RuntimeError("unexpected visible instance")
+            version = app.Version
+            if not version or int(app.Documents.Count) < 0:
+                raise AttributeError("CAD properties unavailable")
+            return version
+        except (AttributeError, pythoncom.com_error) as exc:
+            if attempt == 39 or (not isinstance(exc, AttributeError)
+                                 and exc.hresult not in (-2147418111, -2147417846)):
+                raise
+            time.sleep(.5)
+
+
 @contextmanager
 def session(out):
     out = Path(out).resolve()
@@ -124,10 +141,8 @@ def session(out):
     with _guard("COM uninitialize", pythoncom.CoUninitialize):
         app, pid = _start()
         with _guard("close dedicated CAD", lambda: _shutdown(app)):
-            if app.Visible:
-                raise RuntimeError("unexpected visible instance")
-            report = dict(version=app.Version, sheets=[])
-            print("Started", app.Version, pid, flush=True)
+            report = dict(version=_ready(app), sheets=[])
+            print("Started", report["version"], pid, flush=True)
             saved = _pdf(app)
             # Reserve only after startup. If another job wins the race, never reuse it.
             out.mkdir(exist_ok=False)

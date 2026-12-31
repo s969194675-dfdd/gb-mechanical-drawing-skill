@@ -6,6 +6,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ---
 
+## [8.3.6] - 2026-12-31
+
+- 默认双 SHX，平盘可选仿宋。新增三处直径关联、交换副本与匿名块核对。实际往返存在字体、箭头及打印差异，须按限定范围复核。
+
+- Add opt-in, edit-tested association of three disk diameters, paired dimension-block comparison, and a diagnostic for integer-point PDF media.
+
+- Add opt-in exchange copies and guarded AutoCAD readback for paired A3 disk samples. Check PDF frame and circular spans independently of lettering. Keep repaired candidates under review.
+
+- Keep paired GB SHX as the default. Support both native SHX and FangSong TTF in A3 round layouts with separate pitch offsets and printed diameter checks.
+- Validate drawing-local fonts and note/title styles, unify engineering symbols, and check explicit DXF lettering requests. Custom styles remain subject to strict review.
+- Compare shared SHX file hashes in the optional CAXA bridge. Cross-CAD rendering and font availability still require local checks.
+
 ## [8.3.5] - 2026-12-30
 
 - 平盘节圆外置尺寸增加转向和斜界线候选。检查孔组十字中心线、线宽、尺寸界线净距及打印证据。

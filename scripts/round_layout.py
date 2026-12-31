@@ -230,12 +230,18 @@ def plan(step, views, obstacles, *, budget=20000):
 
 def place(draw, step, views, obstacles, *, budget=20000):
     """Search first. Discard the working document on any native emission error."""
-    require(draw.paper=="A3" and draw.font_profile=="ttf_fangsong","A3 FangSong required")
+    from drawing_fonts import BUILTINS, verify_document
+    require(draw.paper=="A3" and draw.font_profile in BUILTINS,"A3 built-in lettering required")
     zones = list(_seq(obstacles,"keepouts"))+list(getattr(draw,"_section_keepouts",()))
     result = plan(step,views,zones,budget=budget)
     if result["status"]!="OK":
         return result
     require(sha(step)==result["source_sha256"],"STEP changed after planning")
+    require(not draw.font_roles and draw.lettering == BUILTINS[draw.font_profile]
+            and draw.dim_txt==3.5 and abs(draw.doc.GetVariable("DIMGAP")-1)<1e-6,
+            "round sheet requires a single built-in profile")
+    verify_document(draw)
+    result["font_profile"] = draw.font_profile
     if "witness" in result["placements"].get("pitch",{}):
         from oblique_pitch import preflight
         preflight(draw)
@@ -250,11 +256,6 @@ def place(draw, step, views, obstacles, *, budget=20000):
             dim = emit(draw,p,scale)
         elif "radius" in p:
             dim = draw.dim_diametric(p["center"],p["radius"],p["angle"],p["leader"],scale,p["override"])
-            # Replace the automatic FangSong glyph at the DIMPOST prefix.
-            # Adding it to the dynamic override instead would duplicate it.
-            dim.TextPrefix = draw._fmt("%%c")
-            dim.Update()
-            require(dim.TextPrefix==draw._fmt("%%c"),"native diameter prefix not confirmed")
         else:
             dim = draw.dim_linear(p["a"],p["b"],p["loc"],scale,vertical=p["vertical"],
                                   text_override=p["override"])

@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import hashlib
 import os
 import shutil
 import subprocess
@@ -92,6 +93,15 @@ def check_caxa_env(exe_override: Path | None = None, font_dir_override: Path | N
             "in_caxa": bool(caxa_fdir and (caxa_fdir / fn).is_file()),
             "in_autocad": bool(acad_fonts and (acad_fonts / fn).is_file()),
         }
+        record = font_status[fn]
+        for key,base in (("caxa",caxa_fdir),("autocad",acad_fonts)):
+            if record["in_"+key]:
+                with (base/fn).open("rb") as stream:
+                    record[key+"_sha256"] = hashlib.file_digest(stream,"sha256").hexdigest()
+        record["identical"] = bool(record["in_caxa"] and record["in_autocad"] and
+                                    record["caxa_sha256"]!=hashlib.sha256(b"").hexdigest() and
+                                    record["caxa_sha256"]==record["autocad_sha256"])
+    info["all_shx_identical"] = all(v["identical"] for v in font_status.values())
     info["fonts"] = font_status
     info["all_gbt_shx_ready_in_caxa"] = all(v["in_caxa"] for v in font_status.values())
     return info

@@ -8,6 +8,7 @@ import plate_binding as binding
 import plate_intent as face
 from plate_axes import inspect_axes
 from _common import require
+from drawing_fonts import PITCH_OFFSET, TTF, SHX
 from dimension_values import diameter_text, endpoint_measurement
 from plate_intent import EPS, _close, _pt, _unique, _visible
 
@@ -30,7 +31,7 @@ def _thickness(frame, value, entity, norm, profile, sources):
                                                    else ["THICKNESS_NETWORK"])
 
 
-def _attached(t, label, block, a, b, height, *, gdt=False):
+def _attached(t, label, block, a, b, height, *, gdt=False, shx=False):
     """The label projects onto the actual chord/extension, not just its infinite line."""
     p, anchor = _pt(label, 10), _pt(t, 11)
     length = math.dist(a, b)
@@ -41,8 +42,8 @@ def _attached(t, label, block, a, b, height, *, gdt=False):
         return (q[0]-a[0])*dx + (q[1]-a[1])*dy
     def across(q):
         return (q[1]-a[1])*dx - (q[0]-a[0])*dy
-    if gdt:
-        if not (abs(height-3.5)<=EPS and abs(abs(across(p))-3.5727183191)<=EPS):
+    if gdt or shx:
+        if not (abs(height-3.5)<=EPS and abs(abs(across(p))-PITCH_OFFSET[TTF if gdt else SHX])<=EPS):
             return False
     elif not height/2-EPS <= abs(across(p)) <= height+EPS:
         return False
@@ -57,10 +58,10 @@ def _attached(t, label, block, a, b, height, *, gdt=False):
     return False
 
 
-def _diameter(snapshot, doc, entity, features, diameter, scale, styles, *, direct=None, gdt=False):
+def _diameter(snapshot, doc, entity, features, diameter, scale, styles, *, direct=None, gdt=False, shx=False):
     """One direct native diameter, anchored to any one member of the entire grid."""
     t = dict(entity["tags"])
-    if gdt:
+    if gdt or shx:
         _unique({"tags":styles[t[3]]},{147})
     a, b = _pt(t, 10), _pt(t, 15)
     center = [(x+y)/2 for x,y in zip(a,b)]
@@ -92,8 +93,8 @@ def _diameter(snapshot, doc, entity, features, diameter, scale, styles, *, direc
     override = diameter_text(t.get(1, ""))
     if override not in ({prefix+"<>", prefix+"%%c<>"} if count > 1 else {"", "<>", "%%c<>"}):
         return ["DIAMETER_OVERRIDE"], None
-    if (gdt and not abs(float(dict(styles[t[3]]).get(147,"nan"))-1)<=EPS
-            or not _attached(t, label, block, a, b, height, gdt=gdt)):
+    if ((gdt or shx) and not abs(float(dict(styles[t[3]]).get(147,"nan"))-1)<=EPS
+            or not _attached(t, label, block, a, b, height, gdt=gdt, shx=shx)):
         return ["DIAMETER_DETACHED"], None
     if direct is None:
         direct = dd.check(snapshot.sources["dxf"], [expected], scale=scale, profile=snapshot.profile,
