@@ -49,7 +49,7 @@ def select_font(font, standard, project):
 def plan(*, task, target, source=None, font="auto", standard=None, project=None,
          template="general", output=None, printing=False, step=False, extra=(),
          catalog=False, overrides=None, text="", environment=None):
-    if task not in ("author", "review") or template not in ("general", "round", "section_shx"):
+    if task not in ("author", "review") or template not in ("general", "round", "plate", "section_shx"):
         raise ValueError("invalid task or template")
     mode = MODES.get(target, target)
     if mode not in (*MODES.values(), "custom"):
@@ -74,7 +74,7 @@ def plan(*, task, target, source=None, font="auto", standard=None, project=None,
     known = author or source == "skill" or reason != "default" or template == "section_shx"
     shx = known and chosen == SHX
     disk = template == "round"
-    needs_step = step or disk
+    needs_step = step or disk or template=="plate"
     resources = inventory(env, chosen, extra=extra, exchange=exchange and bool(cx),
                           catalog=catalog, text=text) if known or catalog else None
     blockers, gaps, checks = [], [], {}
@@ -89,7 +89,7 @@ def plan(*, task, target, source=None, font="auto", standard=None, project=None,
         problem("PROFILE_REQUIRED", True)
     if reason == "user" and standard not in (None, "auto") and chosen != select_font(None, standard, None)[1]:
         problem("FONT_CONFLICT", True)
-    if (disk and spec.name == "custom") or (template == "section_shx" and not shx):
+    if ((disk or template=="plate") and spec.name == "custom") or (template == "section_shx" and not shx):
         problem("CUSTOM_TEMPLATE", True)
     if sys.version_info < (3, 11):
         problem("PYTHON_311_REQUIRED", True)
@@ -157,6 +157,8 @@ def plan(*, task, target, source=None, font="auto", standard=None, project=None,
                    if isinstance(chosen, dict) else chosen]
     if needs_step:
         review += ["--step", "{step}"]
+    if template=="plate":
+        review += ["--checks", "{plate_checks}"]
     if disk:
         review += ["--checks", "{round_checks}", "--native-receipt", "{native_receipt}"]
     steps = [review, ["audit_gb_drawing.py", "{dxf}", "--strict", "--no-write", *flags]]

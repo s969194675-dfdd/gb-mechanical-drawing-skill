@@ -9,7 +9,6 @@ from shapely.ops import unary_union
 from _common import finite, require, sha
 from dimension_layout import _box, _seq
 from plate_intent import EPS
-from round_dimensions import _targets
 from sheet_solver import _search
 
 FRAME = (25,5,415,292)
@@ -113,7 +112,7 @@ def _choices(role, group, center, radius, front, k):
                     yield _diameter(role,f,k,flip+angle,length,1)
 
 
-def _layout(groups, front, k, obstacles, budget):
+def _layout(groups, front, k, obstacles, budget, *, joint=False):
     require(type(budget) is int and budget>0,"positive integer budget required")
     frame = box(*FRAME).buffer(-GAP)
     reserved = unary_union([box(*TITLE)]+[box(*_box(o,"keepout")) for o in _seq(obstacles,"keepouts")])
@@ -142,10 +141,10 @@ def _layout(groups, front, k, obstacles, budget):
             continue
         def routes():
             yield from _choices(role,group,center,radius,front,k)
-            if role=="pitch" and not candidates and "member" in groups:
+            if role=="pitch" and (joint or not candidates) and "member" in groups:
                 from oblique_pitch import choices
                 yield from choices(groups,center,radius,k)
-                if not candidates:
+                if joint or not candidates:
                     yield from choices(groups,center,radius,k,alternate=True)
         for spec,rail,text in routes():
             if role=="pitch" and holes and rail.distance(cross)<GAP+.125:
@@ -191,6 +190,22 @@ def _layout(groups, front, k, obstacles, budget):
     return result
 
 
+def _author_targets(model, bores, project):
+    """Use actual member positions. Never import the review target builder."""
+    center = project(model["center_mm"])
+    def circle(row):
+        return dict(id=row["id"], diameter=row["stages"][0]["diameter_mm"],
+                    center=project(row["offset_mm"]))
+    groups = {"outer": [dict(id=model["id"], diameter=model["outer_mm"], center=center)]}
+    if model["center_bore"]:
+        groups["center"] = [circle(model["center_bore"])]
+    if model["patterns"]:
+        ring, = model["patterns"]
+        groups["pitch"] = [dict(id=ring["id"], diameter=ring["pitch_diameter_mm"], center=center)]
+        groups["member"] = [circle(bores[key]) for key in ring["members"]]
+    return groups
+
+
 def plan(step, views, obstacles, *, budget=20000):
     """Dry run; validate the STEP and both projection frames before searching."""
     import ocp_core as oc
@@ -203,6 +218,13 @@ def plan(step, views, obstacles, *, budget=20000):
     inv = catalog(body,source)
     model = round_intent.plan(body,inv)
     require(model["flat_audit_supported"],"unsupported disk")
+    return _from_snapshot(model, inv, views, obstacles, budget)
+
+
+def _from_snapshot(model, inv, views, obstacles, budget, *, joint=False):
+    """Private, in-memory analysis only. Caller pins STEP before and after planning."""
+    source = model["source_sha256"]
+    require(source == inv["source_sha256"] and model["flat_audit_supported"], "invalid snapshot")
     frames = {}
     for view in _seq(views,"views",2):
         require(isinstance(view,dict) and set(view)=={"view","offset","scale"},"invalid view")
@@ -215,7 +237,7 @@ def plan(step, views, obstacles, *, budget=20000):
     low,high = model["profile"][0]["low_mm"],model["profile"][0]["high_mm"]
     def project(p):
         return [x+p[0]*k,y+p[1]*k]
-    groups = _targets(model,{b["id"]:b for b in inv["bores"]},project)
+    groups = _author_targets(model,{b["id"]:b for b in inv["bores"]},project)
     cx,cy = groups["outer"][0]["center"]
     radius = model["outer_mm"]*k/2
     front = [cx-radius,v+low*k,cx+radius,v+high*k]
@@ -223,7 +245,7 @@ def plan(step, views, obstacles, *, budget=20000):
     groups["thickness"] = [dict(id=model["id"],diameter=model["thickness_mm"])]
     require(all(abs(g[0]["diameter"]-round(g[0]["diameter"],2))<=EPS for g in groups.values()),
             "two decimal nominal required")
-    result = _layout(groups,front,k,obstacles,budget)
+    result = _layout(groups,front,k,obstacles,budget,joint=joint)
     result.update(source_sha256=source,scale=k)
     return result
 
@@ -237,6 +259,14 @@ def place(draw, step, views, obstacles, *, budget=20000):
     if result["status"]!="OK":
         return result
     require(sha(step)==result["source_sha256"],"STEP changed after planning")
+    return _emit(draw, result)
+
+
+def _emit(draw, result, *, order=("outer","center","member","thickness","pitch")):
+    """Consume only an internally solved layout on a fresh native document."""
+    from drawing_fonts import BUILTINS, verify_document
+    require(draw.paper == "A3" and draw.font_profile in BUILTINS and result["status"]=="OK",
+            "invalid round emission")
     require(not draw.font_roles and draw.lettering == BUILTINS[draw.font_profile]
             and draw.dim_txt==3.5 and abs(draw.doc.GetVariable("DIMGAP")-1)<1e-6,
             "round sheet requires a single built-in profile")
@@ -247,7 +277,7 @@ def place(draw, step, views, obstacles, *, budget=20000):
         preflight(draw)
     scale = 1/result["scale"]
     # Keep the external pitch diameter last.
-    for key in ("outer","center","member","thickness","pitch"):
+    for key in order:
         p = result["placements"].get(key)
         if p is None:
             continue
@@ -259,5 +289,10 @@ def place(draw, step, views, obstacles, *, budget=20000):
         else:
             dim = draw.dim_linear(p["a"],p["b"],p["loc"],scale,vertical=p["vertical"],
                                   text_override=p["override"])
+        if "witness_offset" in p:
+            dim.ExtensionLineOffset = p["witness_offset"]
+            dim.Update()
+            require(abs(float(dim.ExtensionLineOffset)-p["witness_offset"])<EPS,
+                    "witness offset unavailable")
         p["handle"] = str(dim.Handle)
     return result

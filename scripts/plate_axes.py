@@ -24,7 +24,7 @@ class _AxisInk(Ink):
         return bool(image.samples) and min(image.samples) >= 200
 
 
-def printed_axes(doc):
+def printed_axes(doc, *, straight_only=False):
     """Index thin, actually inked center strokes. Do not borrow dimension witnesses."""
     page = doc[0]
     ink = _AxisInk(page)
@@ -33,6 +33,10 @@ def printed_axes(doc):
         if (path.get("layer") != CENTER or not visible(path, "stroke")
                 or path.get("dashes") not in (None, "[] 0")
                 or not abs(path["width"]/PT-.25) <= .01):
+            continue
+        # A short, apparently axial chord can belong to a flattened pitch
+        # circle. For disk axes only credit a whole, straight source stroke.
+        if straight_only and path["rect"].width>1e-5 and path["rect"].height>1e-5:
             continue
         for item in path["items"]:
             if item[0] != "l":

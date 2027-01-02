@@ -356,6 +356,28 @@ class GBDraftingMixin:
         self.line((c[0] - r - ext, c[1]), (c[0] + r + ext, c[1]), "04_细点画线_中心", ltscale=lts)
         self.line((c[0], c[1] - r - ext), (c[0], c[1] + r + ext), "04_细点画线_中心", ltscale=lts)
 
+    def grouped_plate_projection(self, features, bottom, top):
+        """One or two diameters with a unique radius in each projected column."""
+        points = [(checked_point(f["center"],planar=True),valid_radius(f["radius"])) for f in features]
+        xs = sorted({p[0] for p,r in points})
+        ys = sorted({p[1] for p,r in points})
+        columns = sorted({(p[0],r) for p,r in points})
+        if (not points or len({p for p,r in points})!=len(points) or top<=bottom
+                or max(len(xs),len(ys))>4 or len(columns)!=len(xs)
+                or (max(len(xs),len(ys))>2 and len(points)!=len(xs)*len(ys))
+                or max(p[1]+r for p,r in points)+6+1e-5>=bottom
+                or any(b-a<=2*max(r for p,r in points)+6+1e-5
+                       for seq in (xs,ys) for a,b in zip(seq,seq[1:]))):
+            raise ValueError("ambiguous columns or insufficient centerline clearance")
+        for p,r in points:
+            self.circle(p,r)
+            self.circle_centerlines(p,r)
+        for x,r in columns:
+            for u in (x-r,x+r):
+                self.hidden_line((u,bottom),(u,top))
+            factor = round(max(.09,min(.40,(top-bottom+6)/62)),3)
+            self.line((x,bottom-3),(x,top+3),"04_细点画线_中心",ltscale=factor)
+
     def plate_hole_projection(self, centers, radius, bottom, top):
         """Draw equal through holes and their aligned thickness projection in paper mm.
 

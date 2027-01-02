@@ -152,12 +152,12 @@ def session(out):
                 complete = True
 
 
-def _drawing(app, paper):
+def _drawing(app, paper, *, font_profile=None):
     for attempt in range(2):
         before = int(app.Documents.Count)
         time.sleep(3)
         try:
-            return GBDrawing(app, paper=paper)
+            return GBDrawing(app, paper=paper, **({"font_profile":font_profile} if font_profile else {}))
         except BaseException as failure:
             # DBMOD can reflect just the layer/style edits made by the constructor.
             # Only roll back the extra blank in this dedicated, still-hidden instance.
@@ -180,7 +180,7 @@ def _drawing(app, paper):
             time.sleep(4)
 
 
-def _readback(app, path, *, mtext=None):
+def _readback(app, path, *, mtext=None, font_profile=None):
     time.sleep(3)
     for attempt in range(35):
         # Late-bound COM name lookup can turn RPC_E_CALL_REJECTED into
@@ -215,6 +215,9 @@ def _readback(app, path, *, mtext=None):
             raise RuntimeError("unexpected readback identity")
         if mtext is None:
             opened = active
+        if font_profile is not None:
+            from drawing_fonts import resolve, verify_style
+            verify_style(opened.TextStyles.Item("GB_FS"), resolve(font_profile))
         opened.Regen(1)
         dims = []
         labels = {}

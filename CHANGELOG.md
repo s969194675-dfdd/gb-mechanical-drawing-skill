@@ -6,6 +6,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ---
 
+## [8.4.0] - 2027-01-02
+
+- [Drawing Job](references/drawing_job.md) 支持从单实体 STEP 自动识别 A3 平盘、法兰和矩形通孔板，规划、原生出图、只读回读和独立复审。保留分步命令及离线预演。
+- 支持平盘方向约束、视图换位、倾斜节圆标注和两种内置字体。矩形板完整孔阵最多 4×4，支持双孔径分组、非等距定位和限定的板外直径引出。
+- 校验独立截面、尺寸块、图框和打印证据。报告孔心线可读性风险。限定审核不替代目检与签审。
+- 改善专用 AutoCAD 会话冷启动保护，不重试不确定的创建、打开、保存或打印操作。
+
 ## [8.3.7] - 2026-12-31
 
 - Plan native, exchange, PDF and offline checks from the task and delivery target. Report static CAD, session and font evidence separately from acceptance.

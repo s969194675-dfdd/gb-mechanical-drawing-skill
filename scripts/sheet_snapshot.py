@@ -18,6 +18,7 @@ class SheetSnapshot:
     normalized: sn.NormalizedDXF
     profile: dp.DrawingProfile
     layers: dict
+    rotation_z: float = 0.
 
     @classmethod
     def capture(cls, files, profile, layout):
@@ -48,7 +49,11 @@ class SheetSnapshot:
         # cached_property alone retries a failed load for every requested view.
         try:
             from ocp_core import shape
-            return shape(self.sources["step"]), None
+            body = shape(self.sources["step"])
+            if self.rotation_z:
+                from job_orientation import rotate
+                body = rotate(body,self.rotation_z)
+            return body, None
         except Exception as exc:
             # Store a diagnostic, never the traceback and its CAD references.
             message = str(exc) if isinstance(exc, ValueError) else f"{type(exc).__name__}: {exc}"

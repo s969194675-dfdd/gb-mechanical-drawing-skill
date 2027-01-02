@@ -82,7 +82,23 @@ def _toggle(doc,paths,ids):
         return render([target])==remaining and render([])==baseline
 
 
-def recover(doc,norm):
+def dimension_set(dims,plate):
+    if not dims or len({d[2] for d in dims})!=len(dims):
+        return False
+    if plate in ("matrix","matrix_mixed"):
+        count = 2 if plate=="matrix_mixed" else 1
+        linear = len(dims)-count
+        return (7<=linear<=11 and sorted(int(d[70]) & 15 for d in dims)==[0]*linear+[3]*count)
+    if plate=="mixed":
+        return (len(dims) in (8,9) and
+                sorted(int(d[70]) & 15 for d in dims)==[0]*(len(dims)-2)+[3,3])
+    if plate:
+        return (6<=len(dims)<=8 and
+                sorted(int(d[70]) & 15 for d in dims)==[0]*(len(dims)-1)+[3])
+    return len(dims)<=5
+
+
+def recover(doc,norm,*,plate=False):
     """Accept only a complete set of anonymous native lines and paired solid heads."""
     from drawing_io import pdf_paths
     page = doc[0]
@@ -93,7 +109,7 @@ def recover(doc,norm):
     if not missing or len(missing)>64:
         return []
     dims = [dict(e["tags"]) for e in norm.entities if e["kind"]=="DIMENSION"]
-    if not dims or len(dims)>5 or len({d[2] for d in dims})!=len(dims):
+    if not dimension_set(dims,plate):
         return []
     native = []
     for d in dims:
@@ -124,10 +140,10 @@ def recover(doc,norm):
     return missing
 
 
-def confirm_layer(doc,norm):
+def confirm_layer(doc,norm,*,plate=False):
     """Return recorded indices only. Never edit the source PDF or its cached paths."""
     try:
-        return recover(doc,norm)
+        return recover(doc,norm,plate=plate)
     except (KeyError,ValueError,RuntimeError,TypeError,IndexError,ArithmeticError,AttributeError):
         return []
 

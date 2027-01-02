@@ -51,7 +51,7 @@ def _in_frame(b: Box, f: Box) -> bool:
 def _too_close(a: Box, b: Box, gap: float) -> bool:
     return a[0] < b[2] + gap - _EPS and a[2] > b[0] - gap + _EPS and a[1] < b[3] + gap - _EPS and a[3] > b[1] - gap + _EPS
 
-def _compatible(c1: _Cand, c2: _Cand, gap: float, *, strict_crossings=False) -> bool:
+def _compatible(c1: _Cand, c2: _Cand, gap: float, *, strict_crossings=False, joints=()) -> bool:
     if any(_too_close(t, other, gap) for s, q in ((c1,c2),(c2,c1))
            for t in s.sboxes[3:] for other in q.sboxes):
         return False
@@ -69,9 +69,15 @@ def _compatible(c1: _Cand, c2: _Cand, gap: float, *, strict_crossings=False) -> 
             if any(va != vb and la < cb < ha and lb < ca < hb
                    for vb, cb, lb, hb in b.segs[1:]):
                 return False
-    for va, ca, la, ha in c1.segs:
-        for vb, cb, lb, hb in c2.segs:
+    for i,(va, ca, la, ha) in enumerate(c1.segs):
+        for j,(vb, cb, lb, hb) in enumerate(c2.segs):
             if va == vb and abs(ca - cb) <= _EPS and min(ha, hb) >= max(la, lb) - _EPS:
+                # Two opposite witnesses can meet only at the same certified
+                # bore centre. Neither a rail nor any positive overlap qualifies.
+                if i and j and joints and min(ha,hb)==max(la,lb):
+                    a,b = c1.raw_segs[i],c2.raw_segs[j]
+                    if a[:2]==b[:2] and tuple(a[:2]) in joints:
+                        continue
                 return False
     return True
 
@@ -177,7 +183,7 @@ def _build_candidates(req: Any, frame: Box, obstacles: tuple[Box, ...], gap: flo
 def plan_dimensions(
     requests: list[dict[str, Any]], frame: list[float], obstacles: list[list[float]], *, gap: float = 0.8, budget: int = 20000,
     text_gap: float = 0.8, extension: float = 2.0, arrow: float = 2.5,
-    strict_crossings: bool = False
+    strict_crossings: bool = False, _joints=()
 ) -> dict[str, Any]:
     """Choose collision-free outside linear dimension rails via deterministic MRV search."""
     fbox = _box(frame, "frame")
@@ -229,7 +235,7 @@ def plan_dimensions(
                 if chosen[j] < 0:
                     key = (var, ci, j)
                     if key not in cache:
-                        cache[key] = sum(1 << cj for cj, c in enumerate(domains[j]) if _compatible(domains[var][ci], c, g, strict_crossings=strict_crossings))
+                        cache[key] = sum(1 << cj for cj, c in enumerate(domains[j]) if _compatible(domains[var][ci], c, g, strict_crossings=strict_crossings, joints=_joints))
                     nxt[j] &= cache[key]
                     if nxt[j] == 0:
                         pair = (ids[var], ids[j]) if ids[var] <= ids[j] else (ids[j], ids[var])

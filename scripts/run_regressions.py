@@ -8,7 +8,7 @@ import subprocess
 import sys
 
 HERE = Path(__file__).resolve().parent
-OCP = {"step", "feature", "production", "advanced", "folded", "passages"}
+OCP = {"step", "feature", "production", "advanced", "folded", "passages", "job_step"}
 ALIASES = {"step-feature": "feature", "part-features": "features"}
 GROUPS = [
     "scan",
@@ -42,6 +42,8 @@ GROUPS = [
     "association",
     "delivery",
     "oblique",
+    "job",
+    "job_step",
     "passages",
 ]
 

@@ -194,11 +194,18 @@ def inspect(snapshot, config, views, rows, doc):
     require(not norm.normalized and norm.space_mode == "model_1to1", "native model space required")
     require(len(views) == 2 and {v["view"] for v in views} == {"top", "front"},
             "two distinct plate views required")
-    model = face._extract(snapshot.sources["step"], snapshot)
+    pattern = config.get("pattern")
+    if pattern:
+        from step_views import extract
+        model = extract(snapshot.sources["step"],snapshot=snapshot,grouped=True)
+    else:
+        model = face._extract(snapshot.sources["step"], snapshot)
     intent = face._from_model(model, config["origin"], config.get("scale_denom", 1))
-    # A single group callout is valid only for one diameter, even if a future
-    # STEP adapter accepts mixed bores. Match the extractor's exact radius set.
-    require(len({r for _, _, r in model["holes"]}) == 1, "equal hole diameters required")
+    diameters = sorted({2*r for _,_,r in model["holes"]})
+    if pattern:
+        stations = [len({p[i] for p in model["holes"]}) for i in (0,1)]
+        require((max(stations)>2)==(pattern in ("matrix","matrix_mixed")),"array scope mismatch")
+    require(len(diameters)==(2 if pattern in ("mixed","matrix_mixed") else 1),"equal hole diameters required per group")
     requested = config["bind_view"]
     audit = face._audit_entities(intent, norm.tables, norm.entities, norm.blocks,
                                  snapshot.fingerprints["dxf"])
@@ -212,17 +219,21 @@ def inspect(snapshot, config, views, rows, doc):
     require(abs(top[0]-front[0]) <= EPS and top[3] < front[1]-EPS,
             "aligned first-angle views required")
     thickness = model["through"]
-    diameter = model["holes"][0][2]*2
     require(abs(frame[3]-frame[1]-thickness*scale) <= EPS, "inconsistent thickness frame")
-    require(all(abs(x-round(x,2)) <= 1e-7 for x in (thickness,diameter)),
+    require(all(abs(x-round(x,2)) <= 1e-7 for x in [thickness]+diameters),
             "nominal not representable at two decimal places")
     features = intent["features"]
     from feature_catalog import plate_ids
     report = dict(scope="PLATE_TWO_VIEW_NOMINAL", face=bound, scale=scale,
                   feature_ids=plate_ids(model,features),
                   thickness=dict(view=other, value_mm=thickness),
-                  diameter=dict(view=requested, value_mm=diameter, count=len(features),
-                                members=[f["id"] for f in features]), issues=[])
+                  issues=[])
+    members = {}
+    for name,d in zip(("diameter","diameter.2"),diameters):
+        subset = [f for f in features if abs(f["radius"]*2-d*scale)<=EPS]
+        require(subset,"unbound hole group")
+        members[name] = subset
+        report[name] = dict(view=requested,value_mm=d,count=len(subset),members=[f["id"] for f in subset])
     assignments = {a["handle"]:a for a in bound["assignments"] if a["kind"] == "DIMENSION"}
 
     def issue(rule, handle=None, detail=None):
@@ -244,7 +255,7 @@ def inspect(snapshot, config, views, rows, doc):
     require(dims.keys() == assignments.keys(), "incomplete assignment")
     refs = Counter(dict(e["tags"])[2].upper() for e in dims.values())
     triangles, strokes = dd.graphic(snapshot.sources["pdf"], doc)
-    groups = {"diameter":[], "thickness":[]}
+    groups = {name:[] for name in (*members,"thickness")}
     for handle, e in dims.items():
         t = dict(e["tags"])
         view = assignments[handle]["view"]
@@ -255,7 +266,14 @@ def inspect(snapshot, config, views, rows, doc):
             if view != requested:
                 issue("WRONG_DIAMETER_VIEW", handle)
             else:
-                groups["diameter"].append(handle)
+                mid = [(a+b)/2 for a,b in zip(_pt(t,10),_pt(t,15))]
+                hits = [k for k,g in members.items() if any(_close(mid,f["center"]) for f in g)]
+                if len(members)==1:
+                    groups["diameter"].append(handle)
+                elif len(hits)==1:
+                    groups[hits[0]].append(handle)
+                else:
+                    issue("UNBOUND_DIAMETER",handle)
         else:
             if not _printed(norm.blocks[t[2]], triangles, strokes):
                 issue("LINEAR_PRINT", handle)
@@ -263,6 +281,24 @@ def inspect(snapshot, config, views, rows, doc):
                 groups["thickness"].append(handle)
             elif handle not in bound["selected"]:
                 issue("UNASSIGNED_LINEAR", handle)
+    proofs = {}
+    if len(members)>1:
+        expected = []
+        for key,subset in members.items():
+            if len(groups[key])!=1:
+                issue("GROUP_COUNT",detail=key)
+                return dict(report,status="REVIEW")
+            tags = dict(dims[groups[key][0]]["tags"])
+            mid = [(a+b)/2 for a,b in zip(_pt(tags,10),_pt(tags,15))]
+            anchor, = [f for f in subset if _close(mid,f["center"])]
+            target = [*anchor["center"],report[key]["value_mm"]]
+            if len(subset)>1:
+                target.append(len(subset))
+            expected.append(target)
+        direct = dd.check(snapshot.sources["dxf"],expected,scale=scale,profile=snapshot.profile,
+                          normalized=norm,pdf_document=doc)
+        for key,row in zip(members,direct["checks"],strict=True):
+            proofs[key] = dict(direct,checks=[row])
     for kind, handles in groups.items():
         report[kind]["handles"] = handles
         if len(handles) != 1:
@@ -280,7 +316,14 @@ def inspect(snapshot, config, views, rows, doc):
             profile = [e for e in norm.entities if dict(e["tags"]).get(5) in ids]
             errors = _thickness(frame, thickness, dims[handle], norm, profile, bound["sources"])
         else:
-            errors, proof = _diameter(snapshot, doc, dims[handle], features, diameter, scale, styles)
+            from round_print import template_profile, glyph
+            mode = template_profile(norm) if "STYLE" in norm.tables else None
+            verified = glyph(dims[handle],norm.blocks[tags[2]],doc,mode)
+            if mode==TTF and not verified:
+                issue("DIAMETER_GLYPH",handle)
+            errors, proof = _diameter(snapshot, doc, dims[handle], members[kind], report[kind]["value_mm"], scale, styles,
+                                      direct=proofs.get(kind),
+                                      gdt=mode==TTF and verified)
             report[kind]["proof"] = proof
         for error in errors:
             issue(error, handle)

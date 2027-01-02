@@ -85,10 +85,22 @@ class RP:
         object.__setattr__(self, "_wrapped", o)
 
     def __getattr__(self, name):
-        v = retry(lambda: getattr(self._wrapped, name))
+        # A late-bound collection can briefly hide Count on cold startup.
+        # Retry only the property lookup, never a mutating method body.
+        for attempt in range(12):
+            try:
+                v = retry(lambda: getattr(self._wrapped, name))
+                break
+            except AttributeError:
+                if name != "Count" or attempt == 11:
+                    raise
+                time.sleep(.25)
         if hasattr(v, "_oleobj_"):
             return RP(v)
         if callable(v):
+            if name.startswith(("Add","Open","Save","PlotTo")) or name=="SendCommand":
+                # The server may already have acted. Never issue a second creation or save.
+                return lambda *a, **k: wrap(v(*[unwrap(x) for x in a], **{x: unwrap(y) for x,y in k.items()}))
             return lambda *a, **k: wrap(
                 retry(lambda: v(*[unwrap(x) for x in a], **{x: unwrap(y) for x, y in k.items()}))
             )
@@ -1415,6 +1427,7 @@ class GBDrawing(GBDraftingMixin):
         pdf_path: str | Path,
         dxf_path: str | Path | None = None,
         dwg_version: int = 64,
+        *, overwrite: bool = True,
     ):
         """Save DWG (60=AutoCAD 2013, 64=AutoCAD 2018), optional DXF, and 1:1 monochrome PDF.
 
@@ -1427,9 +1440,11 @@ class GBDrawing(GBDraftingMixin):
         dxf_path = Path(dxf_path) if dxf_path is not None else None
         dwg_path.parent.mkdir(parents=True, exist_ok=True)
         pdf_path.parent.mkdir(parents=True, exist_ok=True)
-        if dwg_path.exists():
+        if not overwrite and any(p is not None and p.exists() for p in (dwg_path,pdf_path,dxf_path)):
+            raise FileExistsError("refusing to replace an existing drawing")
+        if overwrite and dwg_path.exists():
             dwg_path.unlink()
-        if pdf_path.exists():
+        if overwrite and pdf_path.exists():
             pdf_path.unlink()
 
         doc = self.doc
@@ -1469,7 +1484,7 @@ class GBDrawing(GBDraftingMixin):
             doc.SaveAs(str(dwg_path), dwg_version)
             if dxf_path is not None:
                 dxf_path.parent.mkdir(parents=True, exist_ok=True)
-                if dxf_path.exists():
+                if overwrite and dxf_path.exists():
                     dxf_path.unlink()
                 doc.SaveAs(str(dxf_path), 65)
         finally:

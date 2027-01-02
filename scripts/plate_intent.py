@@ -45,8 +45,11 @@ def _from_model(model, origin, scale_denom):
     holes = sorted(model["holes"])
     require(holes and len(set(holes)) == len(holes), "ambiguous holes")
     xs, ys = (sorted({p[i] for p in holes}) for i in (0, 1))
-    require(len(xs) <= 2 and len(ys) <= 2 and len(holes) == len(xs)*len(ys),
-            "expected a complete grid, up to two rows and columns")
+    span_count = max(len(xs),len(ys))
+    require(span_count<=(4 if model.get("grouped") else 2) and
+            len({(x,y) for x,y,r in holes})==len(holes) and
+            (len(holes)==len(xs)*len(ys) or model.get("grouped") and span_count<=2),
+            "unsupported hole grid")
     require(all(r > 0 and r < x < w-r and r < y < h-r for x,y,r in holes),
             "open or degenerate hole")
     def paper(x, y):
@@ -67,11 +70,20 @@ def _from_model(model, origin, scale_denom):
             edge = dict(id=f"{name}.{key}", axis=name, a=station(start), b=station(end), value=value)
             dims.append(dict(edge=edge, start=pt(start,u), end=pt(end,v),
                              side=side, boundary=point[1-i]+(cross/denom if side>0 else 0.)))
-        near = (xs if i else ys)[0]
+        def near(value):
+            # The nearest occupied station may differ at each end of a sparse row.
+            return min(p[1-i] for p in holes if p[i]==value)
+        # Interior stations attach to the closest outside station. Put these
+        # spans on the far side, inside the overall rail. No shared witnesses.
+        if len(values)>=3:
+            far = (xs if i else ys)[-1]
+            add("step1",values[0],values[1],far,far,1)
+            if len(values)==4:
+                add("step2",values[2],values[3],far,far,1)
         add("size", 0., span, cross, cross, 1)
-        add("low", 0., values[0], 0., near, -1)
-        if len(values)==2:
-            add("high", values[-1], span, near, 0., -1)
+        add("low", 0., values[0], 0., near(values[0]), -1)
+        if len(values)>=2:
+            add("high", values[-1], span, near(values[-1]), 0., -1)
     return dict(scope=SCOPE, excluded=list(EXCLUDED), step_sha256=model["sha256"],
                 view="top" if axis=="Z" else "front", origin=point, scale_denom=denom,
                 upper=paper(w,h), features=features, dimensions=dims)
@@ -144,7 +156,13 @@ def _outline(intent, entities, layers, flags):
     flags.extend("MISSING_HOLE "+q["id"] for q in circles)
 
 
-def _dimension_ink(block, t, layers, axis, a, b):
+def _pitch_override(tags,offset):
+    data = [(k,str(v).strip()) for k,v in tags if k>=1000]
+    return (len(data)==6 and data[:4]==[(1001,"ACAD"),(1000,"DSTYLE"),(1002,"{"),(1070,"42")]
+            and data[4][0]==1040 and abs(float(data[4][1])-offset)<=EPS and data[5]==(1002,"}"))
+
+
+def _dimension_ink(block, t, layers, axis, a, b, offset=0.):
     """Native template: two witness lines, a rail and two closed filled tips."""
     other = 1-axis
     rail = _pt(t,10)[other]
@@ -179,7 +197,12 @@ def _dimension_ink(block, t, layers, axis, a, b):
     ends = sorted([a[axis],b[axis]])
     if not lo < left < right < hi or not _close([lo,hi],ends):
         return False
-    for point in (a,b):
+    for source in (a,b):
+        point = list(source)
+        if offset:
+            if rail-source[other]<=offset:
+                return False
+            point[other] += offset
         if not any(_close(start,point) and abs(end[axis]-point[axis])<=EPS
                    and (end[other]-rail)*(point[other]-rail)<0
                    for pair in lines for start,end in (pair,pair[::-1])):
@@ -294,7 +317,18 @@ def _audit_entities(intent,tables,entities,blocks,digest, *, resolve=None):
                         or not abs(float(text)-edge["value"]) <= EPS
                         or not _close(_pt(label,10),row["xy_mm"])):
                     issues.append("DISPLAY_MISMATCH")
-            if not _dimension_ink(block,t,layers,int(edge["axis"]=="Y"),a,b):
+            axis = int(edge["axis"]=="Y")
+            offset = 0.
+            features = intent["features"]
+            if (edge["id"].endswith((".step1",".step2")) and len(features)==4
+                    and len({q["center"][1-axis] for q in features})==1
+                    and len({q["radius"] for q in features})==1):
+                offset = features[0]["radius"]+3
+                # Native entity override and anonymous block must both agree
+                # with the independent STEP radius and cross extension.
+                if not _pitch_override(e["tags"],offset):
+                    issues.append("PITCH_OFFSET")
+            if not _dimension_ink(block,t,layers,axis,a,b,offset):
                 issues.append("UNVERIFIED_DIMENSION_LINES")
             if not issues:
                 if equivalent:

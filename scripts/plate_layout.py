@@ -47,7 +47,13 @@ def plan(intent, frame, obstacles, *, measure=None, offsets=(10.,20.,30.), gap=.
     style = dict(text_gap=finite(text_gap),extension=finite(extension),arrow=finite(arrow))
     require(0 < len(offsets) <= 32 and offsets==sorted(set(offsets)) and offsets[0]>=1, "offsets")
     require(type(budget) is int and budget>0 and gap>=0 and min(height,*style.values())>0,"layout limits")
-    require(0<len(intent["dimensions"])<=6, "plate dimensions")
+    limit = 10 if any(d["edge"]["id"].endswith((".step1",".step2")) for d in intent["dimensions"]) else 6
+    require(0<len(intent["dimensions"])<=limit, "plate dimensions")
+    joints = set()
+    if limit==10:
+        pts = {tuple(h["center"]) for h in intent["features"]}
+        if len(pts)==4 and any(len({p[i] for p in pts})==1 for i in (0,1)):
+            joints = pts
     widths, measured, requests, chosen, fallback = {}, {}, [], [], False
     for d in intent["dimensions"]:
         edge = d["edge"]
@@ -74,7 +80,7 @@ def plan(intent, frame, obstacles, *, measure=None, offsets=(10.,20.,30.), gap=.
                 possible = domain(row["rails"])
         requests.append(row)
         if not fallback:
-            choice = next((q for q in possible if all(_compatible(q,p,gap,strict_crossings=True)
+            choice = next((q for q in possible if all(_compatible(q,p,gap,strict_crossings=True,joints=joints)
                                                         for p in chosen)),None)
             if choice is None:
                 fallback = True
@@ -88,7 +94,7 @@ def plan(intent, frame, obstacles, *, measure=None, offsets=(10.,20.,30.), gap=.
             for r,c in zip(requests,chosen,strict=True)])
     else:
         result = plan_dimensions(requests,frame,obstacles,gap=gap,budget=budget-len(chosen),
-                                 strict_crossings=True,**style)
+                                 strict_crossings=True,_joints=joints,**style)
         result["explored"] += len(chosen)
         result["method"] = "bounded_search"
     result.update(requests=requests,text_sizes=widths,measured_mm=measured,

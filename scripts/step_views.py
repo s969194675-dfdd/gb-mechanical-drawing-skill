@@ -107,7 +107,7 @@ def cut_y(body,o,y):
     return dict(y=y-y0,area=area,loops=[loops(p) for p in mat],projection=boundary,
                 rear_mm=seen.difference(lines).length)
 
-def extract(path, *, snapshot=None):
+def extract(path, *, snapshot=None, grouped=False):
     path=Path(path)
     sig=sha(path) if snapshot is None else snapshot.digest("step",path)
     body=shape(path) if snapshot is None else snapshot.body
@@ -128,7 +128,11 @@ def extract(path, *, snapshot=None):
              round(b[axis]-o[axis],6),round(b[axis+3]-o[axis],6))
         groups[key]=groups.get(key,0)+c['angle']
     require(groups and all(abs(i-2*math.pi)<1e-5 for i in groups.values()),'need continuous cylindrical walls')
-    require(len({(a,r,l,t) for a,x,y,r,l,t in groups})==1,'mixed holes need manual planning')
+    if grouped:
+        require(len({(a,l,t) for a,x,y,r,l,t in groups})==1 and
+                len({r for a,x,y,r,l,t in groups})<=2,'mixed depths or more than two diameters')
+    else:
+        require(len({(a,r,l,t) for a,x,y,r,l,t in groups})==1,'mixed holes need manual planning')
     a,_,_,radius,low,high=next(iter(groups))
     require(low==0,'blind or counterbored')
     holes=sorted((x,y,r) for _,x,y,r,_,_ in groups)
@@ -138,15 +142,24 @@ def extract(path, *, snapshot=None):
     require(face['circles']==holes and not face['hidden'] and not edge['circles'],'projection/face mismatch')
     xset=sorted({h[0] for h in holes})
     yset=sorted({h[1] for h in holes})
-    require(len(holes)==len(xset)*len(yset),'incomplete hole array')
-    bore=len(holes)*math.pi*radius**2*high
+    columns=sorted({(x,r) for x,y,r in holes})
+    if grouped:
+        require(a==2 and high==H and max(len(xset),len(yset))<=4,'outside grouped plate')
+        if max(len(xset),len(yset))>2:
+            require(len(holes)==len(xset)*len(yset),'incomplete large array')
+        require(len(columns)==len(xset),'ambiguous column diameters')
+    else:
+        require(len(holes)==len(xset)*len(yset),'incomplete hole array')
+    bore=sum(math.pi*r*r*high for x,y,r in holes)
     model=dict(file=path.name,sha256=sig,bounds=bound,volume=vol.Mass(),size=[W,D,H],
                axis='XYZ'[a],holes=holes,through=high,front=front,plan=plan)
-    walls=sorted([((round(x+i*radius,6),0.),(round(x+i*radius,6),high)) for x in xset for i in [-1,1]])
+    walls=sorted([((round(x+i*radius,6),0.),(round(x+i*radius,6),high)) for x,radius in columns for i in [-1,1]])
     require(edge['hidden']==walls,'occlusion mismatch')
     if abs(W*D*H-bore-vol.Mass())<.001:
         require(high==(D if a==1 else H) and len(face['lines'])==len(edge['lines'])==4,'not simple extrusion')
         model.update(kind='plate')
+        if grouped:
+            model['grouped']=True
     else:
         require(a==2 and len(xset)==len(yset)==2 and high<H,'not a guide')
         sec=cut_y(body,o,o[1]+yset[0])

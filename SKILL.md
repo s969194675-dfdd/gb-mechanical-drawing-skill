@@ -4,7 +4,7 @@ description: >-
   用 AutoCAD COM 绘制 GB/T 机械零件图与装配图，提取并校验 STEP 三视图、剖视及可见边，执行 DWG/DXF/PDF 国标审图、第三方 CAD 图层自动识别、红框视觉复核与批量交付预检。
 ---
 
-# 机械制图与复核 v8.3.7
+# 机械制图与复核 v8.4.0
 
 按需读文档。问及某线意义时，先定图号、页码、视图与跨视图对应再解释；未经要求保留原图。
 
@@ -12,6 +12,7 @@ description: >-
 
 | 任务 | 必读（仅读本行） | 明确不读 |
 |---|---|---|
+| 单件 STEP 自动识别并出图复审（A3 平盘、法兰、矩形通孔板） | [Drawing Job](references/drawing_job.md) | COM、绘图原语、题库 |
 | 单零件出图（含通用 STEP） | [authoring.md](references/authoring.md) + [gb_standards_and_pitfalls.md](references/gb_standards_and_pitfalls.md) | `README.md`、`pitfalls_archive.md`、题库、装配、窄模板 |
 | 第三方单图 / 批量审图 | [综合审图与模板](references/review_sheet.md) 或 [sheet_review.md](references/sheet_review.md)（有清单加 [release_preflight.md](references/release_preflight.md)） | `README.md`、`pitfalls_archive.md`、出图原语、题库 |
 | 装配图 / 明细 / 引线孔阵 | 对应入口 + [assembly_drawing_gbt.md](references/assembly_drawing_gbt.md)（引线加 [projection_probes.md](references/projection_probes.md)） | `pitfalls_archive.md`、题库 |

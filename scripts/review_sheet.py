@@ -35,10 +35,14 @@ HINT = {
 def validate_checks(cfg):
     require(isinstance(cfg, dict) and cfg, "non-empty checks object required")
     allowed = {"lettering", "views", "diameters", "scale", "patterns", "through_holes", "leaders",
-               "plate_linear", "plate_complete", "round_dimensions"}
+               "plate_linear", "plate_complete", "round_dimensions", "rotation_z"}
     if "lettering" in cfg:
         from lettering_check import request
         request(cfg["lettering"])
+    if "rotation_z" in cfg:
+        require(cfg.get("round_dimensions") is True and "views" in cfg
+                and not ({"plate_linear","plate_complete"} & cfg.keys())
+                and 0 < abs(finite(cfg["rotation_z"])) <= 180,"invalid round orientation")
     if "round_dimensions" in cfg:
         require(cfg["round_dimensions"] is True, "round_dimensions must be true")
     require(not set(cfg) - allowed, "unknown checks keys")
@@ -48,7 +52,10 @@ def validate_checks(cfg):
         if key not in cfg:
             continue
         plate = cfg[key]
-        require(isinstance(plate, dict) and set(plate) <= {"origin","scale_denom","bind_view"},
+        if isinstance(plate,dict) and "pattern" in plate:
+            require(key=="plate_complete" and plate.get("bind_view")=="top" and
+                    plate["pattern"] in ("mixed","sparse","matrix","matrix_mixed"),"invalid plate pattern")
+        require(isinstance(plate, dict) and set(plate) <= {"origin","scale_denom","bind_view","pattern"},
                 "expected plate origin and optional scale_denom, bind_view")
         from plate_intent import _xy
         _xy(plate.get("origin"))
@@ -57,7 +64,7 @@ def validate_checks(cfg):
         if "bind_view" in plate:
             require(plate["bind_view"] in ("top","front"), "invalid plate binding")
         require(finite(plate.get("scale_denom",1)) > 0, "positive scale denominator required")
-    for key in cfg.keys() - {"lettering","scale","plate_linear","plate_complete","round_dimensions"}:
+    for key in cfg.keys() - {"lettering","scale","plate_linear","plate_complete","round_dimensions","rotation_z"}:
         require(cfg[key] and isinstance(cfg[key], dict if key == "leaders" else list), key)
     for view in cfg.get("views", []):
         require(isinstance(view, dict) and not set(view) - {"view", "offset", "scale", "margin", "cut_at"},
@@ -135,6 +142,9 @@ def review(path, *, step=None, profile="auto", mapping=None, layout=None, checks
         files.update(native_receipt=Path(native_receipt), dwg=path.with_suffix(".dwg"))
     snapshot = SheetSnapshot.capture(files, profile, layout)
     cfg = validate_checks(strict_json(checks)) if checks is not None else {}
+    if "rotation_z" in cfg:
+        from dataclasses import replace
+        snapshot = replace(snapshot,rotation_z=cfg["rotation_z"])
     if font_profile is not None:
         lettering = cfg.setdefault("lettering", {"font_profile": font_profile})
         require(lettering["font_profile"] == font_profile, "conflicting font requests")
@@ -143,6 +153,8 @@ def review(path, *, step=None, profile="auto", mapping=None, layout=None, checks
     parsed = norm.tables, norm.entities
     fingerprints = dict(snapshot.fingerprints)
     r = Report(path)
+    if "rotation_z" in cfg:
+        r.data["rotation_z"] = cfg["rotation_z"]
     if caxa_compat or font_profile is not None:
         r.data["audit_request"] = dict(caxa_compat=caxa_compat, lettering=cfg.get("lettering"))
     r.data["text_bounds"] = "UNVERIFIED" if native_receipt is not None else "ESTIMATED"
@@ -156,9 +168,10 @@ def review(path, *, step=None, profile="auto", mapping=None, layout=None, checks
             require(opened.is_pdf and len(opened) == 1 and not opened.needs_pass, "single readable PDF required")
             doc = opened
             doc._drawing_paths = {}
-            if cfg.get("round_dimensions") and prof.is_default_gb_skill:
+            if (cfg.get("round_dimensions") or cfg.get("plate_complete")) and prof.is_default_gb_skill:
                 from round_print import confirm_layer, LAYER
-                indices = confirm_layer(doc,norm)
+                mode = cfg.get("plate_complete",{}).get("pattern","plate_complete" in cfg)
+                indices = confirm_layer(doc,norm,plate=mode)
                 if indices:
                     # Only this review's private path list. Record every verified
                     # association and leave other paths and the PDF untouched.
